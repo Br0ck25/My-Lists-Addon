@@ -57,6 +57,26 @@ describe("collections contain folders", () => {
     assert.deepEqual(result.map((c) => [c.id, c.title, c.folders.map((f) => f.id)]), [["col_mylists_services", "Streaming Services", ["apple"]], ["col_mylists_family", "Family", ["kids"]]]);
   });
 
+  it("sends a mixed list to Nuvio as a movie source and a shows source, like the Catalogs page", () => {
+    // Nuvio only knows movie and series catalogs. A mixed list kept as one "mixed"
+    // source matches neither, so the folder showed nothing.
+    const client = loadClient();
+    const mixed = { id: "f1", name: "Mix", lists: [
+      { name: "test mixed", url: "customlist:v1:{\"listId\":\"a\"}", type: "mixed" },
+      { name: "Plain (Movies)", url: "tmdb:chart:disney", type: "movie" }
+    ] };
+    const sources = plain(client.call("buildNuvioCollectionsPayload", [mixed]))[0].folders[0].catalogSources;
+    assert.deepEqual(sources.map((s) => [s.type, s.name, s.catalogId]), [
+      ["movie", "test mixed", sources[0].catalogId],
+      ["series", "test mixed", sources[0].catalogId],
+      ["movie", "Plain", sources[2].catalogId]
+    ]);
+    assert.equal(sources[0].catalogId, sources[1].catalogId, "both halves read the one list");
+    assert.ok(sources.every((s) => s.type !== "mixed"));
+    const lists = plain(client.call("splitMixedCollectionLists", mixed.lists));
+    assert.deepEqual(lists.map((l) => [l.name, l.type]), [["test mixed (Movies)", "movie"], ["test mixed (Shows)", "series"], ["Plain (Movies)", "movie"]]);
+  });
+
   it("creates a folder in its selected parent and retains that parent on edit", () => {
     const client = loadClient();
     client.call("saveCustomCollections", []);

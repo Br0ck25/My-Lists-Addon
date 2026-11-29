@@ -3418,7 +3418,7 @@ function buildLinkedNuvioCollection(group, folders) {
     const result = Object.assign({}, original || rendered, { id: rendered.id, title: rendered.title, name: rendered.name,
       description: local.description || '', tileShape: rendered.tileShape, hideTitle: rendered.hideTitle, coverImageUrl: rendered.coverImageUrl });
     result.catalogSources = rendered.catalogSources.map(function (source, i) {
-      const prior = local.lists[i].nuvioSource || ((original && original.catalogSources) || []).find(function (s) {
+      const prior = splitMixedCollectionLists(local.lists)[i].nuvioSource || ((original && original.catalogSources) || []).find(function (s) {
         const alias = s.addonId === 'app.my-list' ? 'app.my-list.collections' : s.addonId;
         return alias === source.addonId && s.catalogId === source.catalogId && s.type === source.type;
       });
@@ -3472,7 +3472,7 @@ async function writeLinkedNuvioCollection(id, remove) {
     const res = await mediaAppUiCall('nuvio', 'collections', 'POST', { profileId: link.profileId, scope: link.scope,
       installMode: remove ? 'delete-collection' : 'update-collection', targetCollectionId: link.collectionId,
       expectedCollection: link.collection, updatedCollection: updated, hideHomeCatalogs: remove ? undefined : group.nuvioHomeHidden,
-      collectionLists: own.reduce(function (all, f) { return all.concat(f.lists || []); }, []) });
+      collectionLists: splitMixedCollectionLists(own.reduce(function (all, f) { return all.concat(f.lists || []); }, [])) });
     if (!res || !res.ok) { showToast(mediaAppUiMessage(res, remove ? 'Could not delete the Nuvio collection.' : 'Could not update the Nuvio collection.'), 'error'); return; }
     if (owner !== ((typeof activeCreator !== 'undefined' && activeCreator && activeCreator.creatorName) || '')) return;
     const saved = res.data && Array.isArray(res.data.collections) ? res.data.collections : [];
@@ -4402,7 +4402,7 @@ function buildNuvioCollectionsPayload(collections, parents) {
           hidden: false,
           isVisible: true,
           enabled: true,
-          catalogSources: (col.lists || []).map(function (l) {
+          catalogSources: splitMixedCollectionLists(col.lists).map(function (l) {
             let catId = l.catalogId;
             if (!catId) {
               if (l.url && typeof slugify === 'function') catId = slugify(l.url);
@@ -4638,7 +4638,7 @@ async function pushLinkedNuvioFolder(col) {
     res = await mediaAppUiCall('nuvio', 'collections', 'POST', {
       profileId: link.profileId, scope: link.scope, installMode: 'update-folder', targetCollectionId: link.collectionId,
       folderId: link.folder.id, expectedFolder: link.folder, updatedFolder: folder,
-      collections: [folder], collectionLists: col.lists || [], hideHomeCatalogs: parentGroup ? parentGroup.nuvioHomeHidden : undefined
+      collections: [folder], collectionLists: splitMixedCollectionLists(col.lists), hideHomeCatalogs: parentGroup ? parentGroup.nuvioHomeHidden : undefined
     });
   } finally { nuvioFolderWriteBusy = false; }
   if (!res || !res.ok) { showToast(mediaAppUiMessage(res, 'Could not update the Nuvio folder.'), 'error'); return; }
@@ -4716,7 +4716,7 @@ async function executeNuvioCollectionsPush(opts) {
   }
 
   const manifestUrl = getNuvioManifestUrl();
-  const allLists = collectionsToPush.reduce(function (acc, c) { return acc.concat(c.lists || []); }, []);
+  const allLists = splitMixedCollectionLists(collectionsToPush.reduce(function (acc, c) { return acc.concat(c.lists || []); }, []));
 
   showToast('Pushing to Nuvio\u2026', 'info');
 

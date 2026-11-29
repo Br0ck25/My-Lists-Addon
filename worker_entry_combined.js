@@ -27,14 +27,14 @@
 // pasted file is live (docs/RELEASES.md). build.py fills in both; nobody
 // raises a number by hand. The date is the day the code last changed (see
 // build_date in build.py).
-const WORKER_BUILD_DATE = "2026-11-27";
+const WORKER_BUILD_DATE = "2026-11-29";
 
 // A fingerprint of the exact sources this file was built from. build.py fills
 // in the placeholder below with the first 10 characters of the SHA-256 of
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "6ea8e1bc48";
+const WORKER_BUILD = "001f1a9025";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -48742,7 +48742,7 @@ function buildLinkedNuvioCollection(group, folders) {
     const result = Object.assign({}, original || rendered, { id: rendered.id, title: rendered.title, name: rendered.name,
       description: local.description || '', tileShape: rendered.tileShape, hideTitle: rendered.hideTitle, coverImageUrl: rendered.coverImageUrl });
     result.catalogSources = rendered.catalogSources.map(function (source, i) {
-      const prior = local.lists[i].nuvioSource || ((original && original.catalogSources) || []).find(function (s) {
+      const prior = splitMixedCollectionLists(local.lists)[i].nuvioSource || ((original && original.catalogSources) || []).find(function (s) {
         const alias = s.addonId === 'app.my-list' ? 'app.my-list.collections' : s.addonId;
         return alias === source.addonId && s.catalogId === source.catalogId && s.type === source.type;
       });
@@ -48796,7 +48796,7 @@ async function writeLinkedNuvioCollection(id, remove) {
     const res = await mediaAppUiCall('nuvio', 'collections', 'POST', { profileId: link.profileId, scope: link.scope,
       installMode: remove ? 'delete-collection' : 'update-collection', targetCollectionId: link.collectionId,
       expectedCollection: link.collection, updatedCollection: updated, hideHomeCatalogs: remove ? undefined : group.nuvioHomeHidden,
-      collectionLists: own.reduce(function (all, f) { return all.concat(f.lists || []); }, []) });
+      collectionLists: splitMixedCollectionLists(own.reduce(function (all, f) { return all.concat(f.lists || []); }, [])) });
     if (!res || !res.ok) { showToast(mediaAppUiMessage(res, remove ? 'Could not delete the Nuvio collection.' : 'Could not update the Nuvio collection.'), 'error'); return; }
     if (owner !== ((typeof activeCreator !== 'undefined' && activeCreator && activeCreator.creatorName) || '')) return;
     const saved = res.data && Array.isArray(res.data.collections) ? res.data.collections : [];
@@ -49726,7 +49726,7 @@ function buildNuvioCollectionsPayload(collections, parents) {
           hidden: false,
           isVisible: true,
           enabled: true,
-          catalogSources: (col.lists || []).map(function (l) {
+          catalogSources: splitMixedCollectionLists(col.lists).map(function (l) {
             let catId = l.catalogId;
             if (!catId) {
               if (l.url && typeof slugify === 'function') catId = slugify(l.url);
@@ -49962,7 +49962,7 @@ async function pushLinkedNuvioFolder(col) {
     res = await mediaAppUiCall('nuvio', 'collections', 'POST', {
       profileId: link.profileId, scope: link.scope, installMode: 'update-folder', targetCollectionId: link.collectionId,
       folderId: link.folder.id, expectedFolder: link.folder, updatedFolder: folder,
-      collections: [folder], collectionLists: col.lists || [], hideHomeCatalogs: parentGroup ? parentGroup.nuvioHomeHidden : undefined
+      collections: [folder], collectionLists: splitMixedCollectionLists(col.lists), hideHomeCatalogs: parentGroup ? parentGroup.nuvioHomeHidden : undefined
     });
   } finally { nuvioFolderWriteBusy = false; }
   if (!res || !res.ok) { showToast(mediaAppUiMessage(res, 'Could not update the Nuvio folder.'), 'error'); return; }
@@ -50040,7 +50040,7 @@ async function executeNuvioCollectionsPush(opts) {
   }
 
   const manifestUrl = getNuvioManifestUrl();
-  const allLists = collectionsToPush.reduce(function (acc, c) { return acc.concat(c.lists || []); }, []);
+  const allLists = splitMixedCollectionLists(collectionsToPush.reduce(function (acc, c) { return acc.concat(c.lists || []); }, []));
 
   showToast('Pushing to Nuvio\u2026', 'info');
 
@@ -50713,6 +50713,19 @@ async function checkNuvioHomeSettings(btn) {
   const out = document.getElementById('nuvioHomeCheckResult');
   if (!r.ok) showToast(mediaAppUiMessage(r, 'Could not read your Nuvio home settings. Please try again.'), 'error');
   else if (out) out.textContent = mediaAppHomeCheckText(r.data);
+}
+// A mixed list has no catalog of its own in Nuvio, which only knows movie and series catalogs. The Catalogs page
+// already shows one as two rows, "(Movies)" and "(Shows)"; a collection sent to Nuvio gets the same two sources,
+// both reading the one list (the server filters the list by each source's type).
+function splitMixedCollectionLists(lists) {
+  const out = [];
+  (lists || []).forEach(function (l) {
+    if (!l || l.type !== 'mixed') { out.push(l); return; }
+    const base = stripMediaSuffix(l.name || '');
+    out.push(Object.assign({}, l, { name: base + ' (Movies)', type: 'movie' }));
+    out.push(Object.assign({}, l, { name: base + ' (Shows)', type: 'series' }));
+  });
+  return out;
 }
 // Wraps a timer callback so a tick that arrives while the previous run is still
 // waiting (a slow fetch) is skipped instead of starting a second request.
