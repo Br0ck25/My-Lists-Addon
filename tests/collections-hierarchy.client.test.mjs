@@ -624,3 +624,20 @@ describe("catalog rows of a mixed list", () => {
     assert.equal(client.call("mixedRowName", "test mixed", "series"), "test mixed (Shows)");
   });
 });
+
+describe("Add / Remove from Lists modal", () => {
+  it("names a mixed list by the list, not by its (Movies) or (Shows) catalog row", () => {
+    // The catalog row of a mixed list is named "<list> (Movies)". Taking that as the list's
+    // name is how the suffix got saved into the list itself and stacked up on every add.
+    const client = loadClient();
+    client.call("saveLocalCustomListsMap", { "test-mixed": { slug: "test-mixed", name: "test mixed", type: "mixed", items: [] } });
+    const url = "customlist:v1:" + JSON.stringify({ listId: "x", localSlug: "test-mixed", type: "movie", items: [] });
+    const row = { querySelector: (s) => (s === ".url" ? { value: url } : s === ".name" ? { value: "test mixed (Movies)" } : null) };
+    const doc = client.get("document");
+    doc.querySelectorAll = (sel) => (sel === "#lists .entry" ? [row] : []);
+    client.call("openSelectListModal", "tt1", "movie", "T", "");
+    const html = client.__byId.get("selectListModalBody").innerHTML;
+    assert.ok(html.includes(">test mixed<"), "the list shows under its own name");
+    assert.ok(!html.includes("(Movies)"), "no catalog-row suffix on the list");
+  });
+});

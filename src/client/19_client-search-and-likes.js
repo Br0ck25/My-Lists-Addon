@@ -4335,7 +4335,7 @@ function openSelectListModal(id, type, title, poster) {
           urlInput.value = 'customlist:v1:' + JSON.stringify(payload);
         }
         const nameInput = row.querySelector('.name');
-        let listName = nameInput ? nameInput.value : (payload.listName || 'Unnamed List');
+        let listName = (localList && localList.name) || (serverList && serverList.name) || (nameInput ? nameInput.value : (payload.listName || 'Unnamed List')); // the list's own name: its catalog row may carry a (Movies)/(Shows) suffix
         if (/^watchlist\\s*\\((movies|shows|series)\\)$/i.test(String(listName).trim())) {
           listName = 'Watchlist';
         }
