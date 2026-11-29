@@ -708,3 +708,28 @@ describe("collection folder list picker", () => {
     assert.ok(server.url.startsWith("customlist:v1:") && server.url.includes('"creatorSlug":"srv-mixed"'), "points at the account's list");
   });
 });
+
+describe("Streaming Services folder order", () => {
+  const names = (client) => plain(client.call("groupCollectionFolders", client.call("loadCustomCollections")))[0].folders.map((f) => f.id);
+
+  it("can be reordered, starting from the standard order, and stays where it was put", () => {
+    const client = loadClient();
+    const before = names(client);
+    const i = before.indexOf("col_disney");
+    assert.ok(i > 0, "Disney+ is not first");
+    client.call("moveCollectionFolder", "col_disney", -1);
+    const after = names(client);
+    assert.equal(after.indexOf("col_disney"), i - 1, "Disney+ moved up one place");
+    assert.equal(after[i], before[i - 1], "the folder it passed took its place");
+    assert.deepEqual(after.filter((id) => id !== "col_disney" && id !== before[i - 1]), before.filter((id) => id !== "col_disney" && id !== before[i - 1]), "nothing else moved");
+    // a later render must not put the standard order back
+    client.call("renderCustomCollections");
+    assert.deepEqual(names(client), after);
+  });
+
+  it("shows Move up/down on its folders", () => {
+    const client = loadClient();
+    client.call("renderCustomCollections");
+    assert.ok(client.__byId.get("myCustomCollectionsResult").innerHTML.includes('data-act="moveCollectionFolder"'));
+  });
+});

@@ -3236,7 +3236,7 @@ function groupCollectionFolders(folders, parents) {
   // Correct old seeded Discovery+ ordering without rewriting user folder data.
   const order = getPremadeCollections().map(function (p) { return p.id; });
   groups.forEach(function (group) {
-    if (group.id !== 'col_mylists_streaming_services') return;
+    if (group.id !== 'col_mylists_streaming_services' || collectionFolderOrderIsCustom()) return;
     group.folders.sort(function (a, b) {
       const ai = order.indexOf(a.originalFolderId || a.id), bi = order.indexOf(b.originalFolderId || b.id);
       return (ai === -1 ? order.length : ai) - (bi === -1 ? order.length : bi);

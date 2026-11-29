@@ -34,7 +34,7 @@ const WORKER_BUILD_DATE = "2026-11-29";
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "c19a7035d6";
+const WORKER_BUILD = "9e6c66ef91";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -45312,10 +45312,25 @@ function rememberForgottenKey(name) {
   } catch (e) {}
 }
 // Folder order inside a collection. Folders go to Nuvio in the order they are stored, so moving one is a swap with its
-// neighbour in the same collection. The Streaming Services collection keeps its fixed order (groupCollectionFolders
-// sorts it), so it gets no buttons.
-function collectionFolderOrderIsFixed(group) {
-  return !!group && group.id === 'col_mylists_streaming_services';
+// neighbour in the same collection.
+//
+// Streaming Services is shown in the standard order (groupCollectionFolders sorts it) until the person moves a folder.
+// The first move writes that order into storage and sets the flag below, after which the stored order is the order.
+const COLLECTION_FOLDER_ORDER_KEY = 'myListAddon:collectionFolderOrderCustom';
+
+function collectionFolderOrderIsCustom() {
+  try { return localStorage.getItem(COLLECTION_FOLDER_ORDER_KEY) === '1'; } catch (e) { return false; }
+}
+
+// Storage reordered so each collection's folders sit, in the order shown, in the slots that collection already held.
+function collectionFoldersInShownOrder(collections) {
+  const out = collections.slice();
+  groupCollectionFolders(collections).forEach(function (group) {
+    const slots = [];
+    out.forEach(function (f, i) { if (f && collectionGroupInfo(f).id === group.id) slots.push(i); });
+    slots.forEach(function (slot, k) { out[slot] = group.folders[k]; });
+  });
+  return out;
 }
 
 function collectionFolderNeighbour(collections, id, delta) {
@@ -45329,22 +45344,22 @@ function collectionFolderNeighbour(collections, id, delta) {
 }
 
 function moveCollectionFolder(id, delta) {
-  const collections = loadCustomCollections();
+  const collections = collectionFoldersInShownOrder(loadCustomCollections());
   const at = collections.findIndex(function (f) { return f && f.id === id; });
   const to = collectionFolderNeighbour(collections, id, delta < 0 ? -1 : 1);
   if (at < 0 || to < 0) return false;
   const moved = collections[at];
   collections[at] = collections[to];
   collections[to] = moved;
+  try { localStorage.setItem(COLLECTION_FOLDER_ORDER_KEY, '1'); } catch (e) {}
   saveCustomCollections(collections);
   renderCustomCollections();
   return true;
 }
 window.moveCollectionFolder = moveCollectionFolder;
 
-// The two buttons for one folder's row; empty where the order is fixed.
+// The two buttons for one folder's row.
 function folderMoveButtonsHtml(group, col) {
-  if (collectionFolderOrderIsFixed(group)) return '';
   const at = group.folders.indexOf(col);
   const button = function (delta, label, off) {
     return '<button type="button" class="lc-btn secondary" data-act="moveCollectionFolder" data-act-args="' + appActArgs([col.id, delta]) + '"' +
@@ -48611,7 +48626,7 @@ function groupCollectionFolders(folders, parents) {
   // Correct old seeded Discovery+ ordering without rewriting user folder data.
   const order = getPremadeCollections().map(function (p) { return p.id; });
   groups.forEach(function (group) {
-    if (group.id !== 'col_mylists_streaming_services') return;
+    if (group.id !== 'col_mylists_streaming_services' || collectionFolderOrderIsCustom()) return;
     group.folders.sort(function (a, b) {
       const ai = order.indexOf(a.originalFolderId || a.id), bi = order.indexOf(b.originalFolderId || b.id);
       return (ai === -1 ? order.length : ai) - (bi === -1 ? order.length : bi);
