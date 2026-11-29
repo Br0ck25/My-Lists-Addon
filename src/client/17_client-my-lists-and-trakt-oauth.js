@@ -3370,7 +3370,7 @@ function collectionHasLocalEdits(group, folders) {
   if (!link) return false;
   const own = folders.filter(function (f) { return collectionGroupInfo(f).id === group.id; });
   if (link.localName != null && link.localName !== group.name) return true;
-  if (Array.isArray(link.localFolderIds) && JSON.stringify(link.localFolderIds.slice().sort()) !== JSON.stringify(own.map(function (f) { return f.id; }).sort())) return true;
+  if (Array.isArray(link.localFolderIds) && JSON.stringify(link.localFolderIds) !== JSON.stringify(groupCollectionFolders(own).reduce(function (all, g) { return all.concat(g.folders); }, []).map(function (f) { return f.id; }))) return true; // order counts: moving a folder is an edit
   return own.some(function (f) {
     return !f.nuvioLink || f.nuvioLink.scope !== link.scope || String(f.nuvioLink.profileId) !== String(link.profileId) ||
       f.nuvioLink.collectionId !== link.collectionId || linkedNuvioFolderSignature(f) !== f.nuvioLink.baseline;
@@ -4074,7 +4074,7 @@ function renderCustomCollections() {
           '</div>' +
           (col.description ? '<div class="list-card-meta"><span>' + escapeHtml(col.description) + '</span></div>' : '') +
         '</div>' +
-        '<div class="list-card-actions u-ai-center u-gap-6px" style="display:flex; flex-wrap:wrap;">' +
+        '<div class="list-card-actions u-ai-center u-gap-6px" style="display:flex; flex-wrap:wrap;">' + folderMoveButtonsHtml(group, col) +
           '<button type="button" class="lc-btn secondary" data-act="pushSingleCollectionToNuvio" data-act-args="' + appActArgs([col.id]) + '" title="Push this folder to your connected Nuvio account">' + (col.nuvioLink || group.nuvioLink ? 'Update Nuvio' : 'Push to Nuvio') + '</button>' +
           (missingPremadeBrowseRows(col).length ? '<button type="button" class="lc-btn secondary" data-act="addMissingPremadeBrowseRows" data-act-args="' + appActArgs([col.id]) + '">Add browse rows</button>' : '') +
           '<button type="button" class="lc-btn secondary" data-act="toggleCustomCollectionFolder" data-act-args="' + appActArgs([col.id]) + '">' + (isExpanded ? 'Hide Lists' : 'View Lists') + '</button>' +

@@ -641,3 +641,53 @@ describe("Add / Remove from Lists modal", () => {
     assert.ok(!html.includes("(Movies)"), "no catalog-row suffix on the list");
   });
 });
+
+describe("folder order inside a collection", () => {
+  const ids = (client) => plain(client.call("loadCustomCollections")).map((f) => f.id);
+  const parent = { parentCollectionId: "col_mylists_family", parentCollectionName: "Family" };
+  const seed = (client) => {
+    client.call("saveCollectionGroups", [{ id: "col_mylists_family", name: "Family" }]);
+    client.call("saveCustomCollections", [
+      { id: "a", name: "A", lists: [], ...parent }, { id: "other", name: "Other", lists: [] },
+      { id: "b", name: "B", lists: [], ...parent }, { id: "c", name: "C", lists: [], ...parent }
+    ]);
+  };
+
+  it("moves a folder past its neighbour in the same collection only, and the Nuvio payload follows", () => {
+    const client = loadClient();
+    seed(client);
+    client.call("moveCollectionFolder", "c", -1);
+    assert.deepEqual(ids(client), ["a", "other", "c", "b"], "c and b swap; the folder of another collection stays put");
+    const sent = plain(client.call("buildNuvioCollectionsPayload", client.call("loadCustomCollections")));
+    assert.deepEqual(sent.find((c) => c.id === "col_mylists_family").folders.map((f) => f.id), ["a", "c", "b"]);
+    client.call("moveCollectionFolder", "c", 1);
+    assert.deepEqual(ids(client), ["a", "other", "b", "c"]);
+  });
+
+  it("does nothing at either end of the collection", () => {
+    const client = loadClient();
+    seed(client);
+    client.call("moveCollectionFolder", "a", -1);
+    client.call("moveCollectionFolder", "c", 1);
+    assert.deepEqual(ids(client), ["a", "other", "b", "c"]);
+  });
+
+  it("shows Move up/down on folders, disabled at the ends", () => {
+    const client = loadClient();
+    seed(client);
+    client.call("renderCustomCollections");
+    const html = client.__byId.get("myCustomCollectionsResult").innerHTML;
+    assert.equal((html.match(/data-act="moveCollectionFolder"/g) || []).length, 8, "up and down on each of the 4 folders");
+    assert.equal((html.match(/data-act="moveCollectionFolder"[^>]* disabled/g) || []).length, 4, "A can't go up, C can't go down, and Other (alone in its collection) can do neither");
+  });
+
+  it("counts a reorder as a change still to publish to Nuvio", () => {
+    const client = loadClient();
+    const link = { scope: "profile", profileId: 1, collectionId: "nv1", collectionName: "Family", collection: { id: "nv1", folders: [] } };
+    const mk = (id) => { const f = { id, name: id, lists: [], nuvioLink: { ...link, folder: { id } } }; f.nuvioLink.baseline = client.call("linkedNuvioFolderSignature", f); return f; };
+    const folders = [mk("a"), mk("b")];
+    const group = { id: client.call("collectionGroupInfo", folders[0]).id, nuvioLink: { ...link, localName: "Family", localFolderIds: ["a", "b"] }, name: "Family" };
+    assert.equal(client.call("collectionHasLocalEdits", group, folders), false);
+    assert.equal(client.call("collectionHasLocalEdits", group, [folders[1], folders[0]]), true);
+  });
+});
