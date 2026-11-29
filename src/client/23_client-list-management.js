@@ -3620,8 +3620,8 @@ async function openListDetailsPage(name, type, listUrl, preloaded, opts) {
         addRow(name || 'List', listUrl, type, true, 'New Releases');
       } else {
         if (type === 'mixed') {
-          addRow((name || 'List') + ' (Movies)', listUrl, 'movie', true, 'Custom');
-          addRow((name || 'List') + ' (Shows)', listUrl, 'series', true, 'Custom');
+          addRow(mixedRowName(name || 'List', 'movie'), listUrl, 'movie', true, 'Custom');
+          addRow(mixedRowName(name || 'List', 'series'), listUrl, 'series', true, 'Custom');
         } else {
           addRow(name || 'List', listUrl, type, true, 'Custom');
         }

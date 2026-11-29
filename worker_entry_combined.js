@@ -34,7 +34,7 @@ const WORKER_BUILD_DATE = "2026-11-29";
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "001f1a9025";
+const WORKER_BUILD = "8183fdadd3";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -45322,6 +45322,11 @@ function rememberForgottenKey(name) {
     localStorage.setItem('myListAddon:sessionFor', n);
   } catch (e) {}
 }
+// The two catalog rows of a mixed list are named "<list name> (Movies)" and "<list name> (Shows)". A list that already
+// ends in one of those words (renamed that way, or copied from a row) must not get a second suffix on top.
+function mixedRowName(name, kind) {
+  return stripMediaSuffix(name || '') + (kind === 'series' ? ' (Shows)' : ' (Movies)');
+}
 // --- "Your MDBList/Trakt Lists" ----------------------------------------------
 //
 // Once a key (and, for Trakt, a username) is entered above, shows every
@@ -45844,8 +45849,8 @@ function handleMyListAddBtnClick(addBtn) {
     if (typeof showAddedToast === 'function') showAddedToast('Removed "' + name + '" from your Catalogs.');
   } else {
     if (type === 'mixed') {
-      addRow(name + ' (Movies)', url, 'movie', true, 'Custom');
-      addRow(name + ' (Shows)', url, 'series', true, 'Custom');
+      addRow(mixedRowName(name, 'movie'), url, 'movie', true, 'Custom');
+      addRow(mixedRowName(name, 'series'), url, 'series', true, 'Custom');
     } else {
       addRow(name, url, type, true, 'Custom');
     }
@@ -54208,8 +54213,8 @@ document.addEventListener('click', async (e) => {
       showAddedToast('Removed "' + listName + '" from your Catalogs.');
     } else {
       if (listType === 'mixed' || listType === 'unknown') {
-        addRow(listName + ' (Movies)', listUrl, 'movie', true, 'Custom');
-        addRow(listName + ' (Shows)', listUrl, 'series', true, 'Custom');
+        addRow(mixedRowName(listName, 'movie'), listUrl, 'movie', true, 'Custom');
+        addRow(mixedRowName(listName, 'series'), listUrl, 'series', true, 'Custom');
       } else {
         addRow(listName, listUrl, listType, true, 'Custom');
       }
@@ -82352,9 +82357,9 @@ if (_creatorDashEl) {
         const movies = items.filter(it => (it.kind === 'movie' || it.type === 'movie' || (!it.kind && !it.type && !it.showId)));
         const series = items.filter(it => (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || it.showId));
         const mPayload = { listId: generateChannelId(), creatorSlug: slug, listSlug: slug, creatorOwner: listMeta.creatorName || (activeCreator ? activeCreator.creatorName : undefined), type: 'movie', items: movies, shuffle: false, publishedUrl: listMeta.url || undefined };
-        addRow(listMeta.name + ' (Movies)', 'customlist:v1:' + JSON.stringify(mPayload), 'movie', true, 'Custom Lists');
+        addRow(mixedRowName(listMeta.name, 'movie'), 'customlist:v1:' + JSON.stringify(mPayload), 'movie', true, 'Custom Lists');
         const sPayload = { listId: generateChannelId(), creatorSlug: slug, listSlug: slug, creatorOwner: listMeta.creatorName || (activeCreator ? activeCreator.creatorName : undefined), type: 'series', items: series, shuffle: false, publishedUrl: listMeta.url || undefined };
-        addRow(listMeta.name + ' (Shows)', 'customlist:v1:' + JSON.stringify(sPayload), 'series', true, 'Custom Lists');
+        addRow(mixedRowName(listMeta.name, 'series'), 'customlist:v1:' + JSON.stringify(sPayload), 'series', true, 'Custom Lists');
       } else {
         // creatorSlug + creatorOwner, same as the mixed branch above: without
         // them the server can never re-read this list live and the row stays
@@ -87765,8 +87770,8 @@ async function openListDetailsPage(name, type, listUrl, preloaded, opts) {
         addRow(name || 'List', listUrl, type, true, 'New Releases');
       } else {
         if (type === 'mixed') {
-          addRow((name || 'List') + ' (Movies)', listUrl, 'movie', true, 'Custom');
-          addRow((name || 'List') + ' (Shows)', listUrl, 'series', true, 'Custom');
+          addRow(mixedRowName(name || 'List', 'movie'), listUrl, 'movie', true, 'Custom');
+          addRow(mixedRowName(name || 'List', 'series'), listUrl, 'series', true, 'Custom');
         } else {
           addRow(name || 'List', listUrl, type, true, 'Custom');
         }

@@ -1680,8 +1680,8 @@ document.addEventListener('click', async (e) => {
       showAddedToast('Removed "' + listName + '" from your Catalogs.');
     } else {
       if (listType === 'mixed' || listType === 'unknown') {
-        addRow(listName + ' (Movies)', listUrl, 'movie', true, 'Custom');
-        addRow(listName + ' (Shows)', listUrl, 'series', true, 'Custom');
+        addRow(mixedRowName(listName, 'movie'), listUrl, 'movie', true, 'Custom');
+        addRow(mixedRowName(listName, 'series'), listUrl, 'series', true, 'Custom');
       } else {
         addRow(listName, listUrl, listType, true, 'Custom');
       }

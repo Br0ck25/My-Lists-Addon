@@ -615,3 +615,12 @@ describe('Nuvio home-row choice per synced collection', () => {
     assert.equal(editWindowHtml(client, group.id).includes('collectionGroupHideHome'), false);
   });
 });
+
+describe("catalog rows of a mixed list", () => {
+  it("never stack a second (Movies)/(Shows) on a list already named that way", () => {
+    const client = loadClient();
+    assert.equal(client.call("mixedRowName", "test mixed (Movies)", "movie"), "test mixed (Movies)");
+    assert.equal(client.call("mixedRowName", "test mixed (Movies)", "series"), "test mixed (Shows)");
+    assert.equal(client.call("mixedRowName", "test mixed", "series"), "test mixed (Shows)");
+  });
+});
