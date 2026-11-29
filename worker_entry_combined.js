@@ -34,7 +34,7 @@ const WORKER_BUILD_DATE = "2026-11-29";
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "de5a903832";
+const WORKER_BUILD = "c19a7035d6";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -45352,6 +45352,21 @@ function folderMoveButtonsHtml(group, col) {
   };
   return button(-1, 'Move up', at <= 0) + button(1, 'Move down', at < 0 || at >= group.folders.length - 1);
 }
+// The account's own lists for the collection folder picker. Signed in, a custom list lives on the account
+// (lastCreatorListsData), not in this browser's local copy, so reading only the local lists left a mixed list made
+// there out of "Add lists into this folder". A list already picked up from the local copy is not listed twice.
+const COLLECTION_PICKER_SKIP_SLUGS = ['watch-history', 'continue-watching', 'airing-next'];
+
+function collectionPickerCreatorLists(addToList) {
+  if (typeof lastCreatorListsData === 'undefined' || !Array.isArray(lastCreatorListsData)) return;
+  const local = (typeof loadLocalCustomLists === 'function') ? loadLocalCustomLists() : {};
+  const owner = (typeof activeCreator !== 'undefined' && activeCreator) ? activeCreator.creatorName : undefined;
+  lastCreatorListsData.forEach(function (l) {
+    if (!l || !l.slug || !l.name || COLLECTION_PICKER_SKIP_SLUGS.indexOf(l.slug) !== -1 || local[l.slug]) return;
+    const url = 'customlist:v1:' + JSON.stringify({ listId: l.slug, creatorSlug: l.slug, creatorOwner: owner, type: l.type || 'movie', items: l.items || [] });
+    addToList('Your Custom Lists', l.name, url, l.type || 'movie');
+  });
+}
 // The two catalog rows of a mixed list (one movie, one series) are named after the list alone; the row's type label
 // ("- Movies" / "- Series") already tells them apart. A name that still ends in "(Movies)" or "(Shows)" -- renamed that
 // way, or copied from an older row -- is cleaned so no suffix is ever shown or stacked.
@@ -49046,7 +49061,7 @@ function getAllWebsiteListsGrouped() {
     }
   }
 
-  // 3. Curated Recommendations
+  collectionPickerCreatorLists(addToList); // the account's own lists, then 3. Curated Recommendations
   if (typeof CURATED_LIST_ENTRIES !== 'undefined' && Array.isArray(CURATED_LIST_ENTRIES)) {
     for (let i = 0; i < CURATED_LIST_ENTRIES.length; i++) {
       const c = CURATED_LIST_ENTRIES[i];

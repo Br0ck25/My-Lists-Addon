@@ -691,3 +691,20 @@ describe("folder order inside a collection", () => {
     assert.equal(client.call("collectionHasLocalEdits", group, [folders[1], folders[0]]), true);
   });
 });
+
+describe("collection folder list picker", () => {
+  it("offers the account's own lists, mixed ones included, next to the lists saved in this browser", () => {
+    const client = loadClient();
+    client.call("saveLocalCustomListsMap", { "loc-mixed": { slug: "loc-mixed", name: "local mixed", type: "mixed", items: [] } });
+    client.set("lastCreatorListsData", [
+      { slug: "srv-mixed", name: "server mixed", type: "mixed", items: [{ id: "tt1" }] },
+      { slug: "loc-mixed", name: "local mixed", type: "mixed", items: [] },
+      { slug: "watch-history", name: "Watch History", type: "mixed", items: [] }
+    ]);
+    const group = plain(client.call("getAllWebsiteListsGrouped"))["Your Custom Lists"];
+    assert.deepEqual(group.map((l) => l.name).sort(), ["local mixed", "server mixed"], "each list once; Watch History is not a pickable list");
+    const server = group.find((l) => l.name === "server mixed");
+    assert.equal(server.type, "mixed");
+    assert.ok(server.url.startsWith("customlist:v1:") && server.url.includes('"creatorSlug":"srv-mixed"'), "points at the account's list");
+  });
+});

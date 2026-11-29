@@ -3686,7 +3686,7 @@ function getAllWebsiteListsGrouped() {
     }
   }
 
-  // 3. Curated Recommendations
+  collectionPickerCreatorLists(addToList); // the account's own lists, then 3. Curated Recommendations
   if (typeof CURATED_LIST_ENTRIES !== 'undefined' && Array.isArray(CURATED_LIST_ENTRIES)) {
     for (let i = 0; i < CURATED_LIST_ENTRIES.length; i++) {
       const c = CURATED_LIST_ENTRIES[i];
