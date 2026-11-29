@@ -617,11 +617,11 @@ describe('Nuvio home-row choice per synced collection', () => {
 });
 
 describe("catalog rows of a mixed list", () => {
-  it("never stack a second (Movies)/(Shows) on a list already named that way", () => {
+  it("are named after the list alone, with no (Movies)/(Shows) added or kept", () => {
     const client = loadClient();
-    assert.equal(client.call("mixedRowName", "test mixed (Movies)", "movie"), "test mixed (Movies)");
-    assert.equal(client.call("mixedRowName", "test mixed (Movies)", "series"), "test mixed (Shows)");
-    assert.equal(client.call("mixedRowName", "test mixed", "series"), "test mixed (Shows)");
+    assert.equal(client.call("mixedRowName", "test mixed"), "test mixed");
+    assert.equal(client.call("mixedRowName", "test mixed (Movies)"), "test mixed");
+    assert.equal(client.call("mixedRowName", "test mixed (Movies) (Shows)"), "test mixed");
   });
 });
 

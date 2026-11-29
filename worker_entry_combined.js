@@ -34,7 +34,7 @@ const WORKER_BUILD_DATE = "2026-11-29";
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "4d6d00efdb";
+const WORKER_BUILD = "a544825e9c";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -44771,18 +44771,7 @@ function syncCustomListToCatalogRows(slug, items, name, type) {
         if (name && entry.querySelectorAll('.url').length === 1) {
           const rowNameInput = entry.querySelector('.name');
           if (rowNameInput) {
-            const isMixed = type === 'mixed' || (!type && items.some((it) => it && (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || it.showId)) && items.some((it) => it && (it.kind === 'movie' || it.type === 'movie' || (!it.kind && !it.type && !it.showId))));
-            if (isMixed) {
-              if (payload.type === 'movie' && !name.toLowerCase().includes('(movies)')) {
-                rowNameInput.value = name + ' (Movies)';
-              } else if (payload.type === 'series' && !name.toLowerCase().includes('(shows)')) {
-                rowNameInput.value = name + ' (Shows)';
-              } else {
-                rowNameInput.value = name;
-              }
-            } else {
-              rowNameInput.value = name;
-            }
+            rowNameInput.value = name; // a mixed list's two rows share the list's plain name
             if (typeof updateShelfTitleText === 'function') updateShelfTitleText(entry);
           }
         }
@@ -45322,10 +45311,11 @@ function rememberForgottenKey(name) {
     localStorage.setItem('myListAddon:sessionFor', n);
   } catch (e) {}
 }
-// The two catalog rows of a mixed list are named "<list name> (Movies)" and "<list name> (Shows)". A list that already
-// ends in one of those words (renamed that way, or copied from a row) must not get a second suffix on top.
-function mixedRowName(name, kind) {
-  return stripMediaSuffix(name || '') + (kind === 'series' ? ' (Shows)' : ' (Movies)');
+// The two catalog rows of a mixed list (one movie, one series) are named after the list alone; the row's type label
+// ("- Movies" / "- Series") already tells them apart. A name that still ends in "(Movies)" or "(Shows)" -- renamed that
+// way, or copied from an older row -- is cleaned so no suffix is ever shown or stacked.
+function mixedRowName(name) {
+  return stripMediaSuffix(name || '');
 }
 // --- "Your MDBList/Trakt Lists" ----------------------------------------------
 //
@@ -45849,8 +45839,8 @@ function handleMyListAddBtnClick(addBtn) {
     if (typeof showAddedToast === 'function') showAddedToast('Removed "' + name + '" from your Catalogs.');
   } else {
     if (type === 'mixed') {
-      addRow(mixedRowName(name, 'movie'), url, 'movie', true, 'Custom');
-      addRow(mixedRowName(name, 'series'), url, 'series', true, 'Custom');
+      addRow(mixedRowName(name), url, 'movie', true, 'Custom');
+      addRow(mixedRowName(name), url, 'series', true, 'Custom');
     } else {
       addRow(name, url, type, true, 'Custom');
     }
@@ -54213,8 +54203,8 @@ document.addEventListener('click', async (e) => {
       showAddedToast('Removed "' + listName + '" from your Catalogs.');
     } else {
       if (listType === 'mixed' || listType === 'unknown') {
-        addRow(mixedRowName(listName, 'movie'), listUrl, 'movie', true, 'Custom');
-        addRow(mixedRowName(listName, 'series'), listUrl, 'series', true, 'Custom');
+        addRow(mixedRowName(listName), listUrl, 'movie', true, 'Custom');
+        addRow(mixedRowName(listName), listUrl, 'series', true, 'Custom');
       } else {
         addRow(listName, listUrl, listType, true, 'Custom');
       }
@@ -72745,9 +72735,9 @@ function saveCustomList() {
           const movies = customListDraftItems.filter(it => (it.kind === 'movie' || it.type === 'movie' || (!it.kind && !it.type && !it.showId)));
           const series = customListDraftItems.filter(it => (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || it.showId));
           const moviePayload = { listId: generateChannelId(), creatorSlug: slug, listSlug: slug, creatorOwner: activeCreator.creatorName, type: 'movie', items: movies, shuffle: shuffle, publishedUrl: visibility === 'public' ? data.url : undefined };
-          addRow(name + ' (Movies)', 'customlist:v1:' + JSON.stringify(moviePayload), 'movie', true, 'Custom Lists');
+          addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(moviePayload), 'movie', true, 'Custom Lists');
           const seriesPayload = { listId: generateChannelId(), creatorSlug: slug, listSlug: slug, creatorOwner: activeCreator.creatorName, type: 'series', items: series, shuffle: shuffle, publishedUrl: visibility === 'public' ? data.url : undefined };
-          addRow(name + ' (Shows)', 'customlist:v1:' + JSON.stringify(seriesPayload), 'series', true, 'Custom Lists');
+          addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(seriesPayload), 'series', true, 'Custom Lists');
         } else {
           const payload = { listId: generateChannelId(), creatorSlug: slug, listSlug: slug, creatorOwner: activeCreator.creatorName, type: listType, items: customListDraftItems, shuffle: shuffle, publishedUrl: visibility === 'public' ? data.url : undefined };
           addRow(name, 'customlist:v1:' + JSON.stringify(payload), listType, true, 'Custom Lists');
@@ -72789,9 +72779,9 @@ function saveCustomList() {
         const movies = customListDraftItems.filter(it => (it.kind === 'movie' || it.type === 'movie' || (!it.kind && !it.type && !it.showId)));
         const series = customListDraftItems.filter(it => (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || it.showId));
         const moviePayload = { listId: generateChannelId(), localSlug: slug, listSlug: slug, type: 'movie', items: movies, shuffle: shuffle };
-        addRow(name + ' (Movies)', 'customlist:v1:' + JSON.stringify(moviePayload), 'movie', true, 'Custom Lists');
+        addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(moviePayload), 'movie', true, 'Custom Lists');
         const seriesPayload = { listId: generateChannelId(), localSlug: slug, listSlug: slug, type: 'series', items: series, shuffle: shuffle };
-        addRow(name + ' (Shows)', 'customlist:v1:' + JSON.stringify(seriesPayload), 'series', true, 'Custom Lists');
+        addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(seriesPayload), 'series', true, 'Custom Lists');
       } else {
         const payload = { listId: generateChannelId(), localSlug: slug, listSlug: slug, type: listType, items: customListDraftItems, shuffle: shuffle };
         addRow(name, 'customlist:v1:' + JSON.stringify(payload), listType, true, 'Custom Lists');
@@ -82357,9 +82347,9 @@ if (_creatorDashEl) {
         const movies = items.filter(it => (it.kind === 'movie' || it.type === 'movie' || (!it.kind && !it.type && !it.showId)));
         const series = items.filter(it => (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || it.showId));
         const mPayload = { listId: generateChannelId(), creatorSlug: slug, listSlug: slug, creatorOwner: listMeta.creatorName || (activeCreator ? activeCreator.creatorName : undefined), type: 'movie', items: movies, shuffle: false, publishedUrl: listMeta.url || undefined };
-        addRow(mixedRowName(listMeta.name, 'movie'), 'customlist:v1:' + JSON.stringify(mPayload), 'movie', true, 'Custom Lists');
+        addRow(mixedRowName(listMeta.name), 'customlist:v1:' + JSON.stringify(mPayload), 'movie', true, 'Custom Lists');
         const sPayload = { listId: generateChannelId(), creatorSlug: slug, listSlug: slug, creatorOwner: listMeta.creatorName || (activeCreator ? activeCreator.creatorName : undefined), type: 'series', items: series, shuffle: false, publishedUrl: listMeta.url || undefined };
-        addRow(mixedRowName(listMeta.name, 'series'), 'customlist:v1:' + JSON.stringify(sPayload), 'series', true, 'Custom Lists');
+        addRow(mixedRowName(listMeta.name), 'customlist:v1:' + JSON.stringify(sPayload), 'series', true, 'Custom Lists');
       } else {
         // creatorSlug + creatorOwner, same as the mixed branch above: without
         // them the server can never re-read this list live and the row stays
@@ -82911,9 +82901,9 @@ async function submitCreateListModal() {
           const movies = initialItems.filter(it => (it.kind === 'movie' || it.type === 'movie' || (!it.kind && !it.type && !it.showId)));
           const series = initialItems.filter(it => (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || it.showId));
           const mPayload = Object.assign({}, updatedPayload, { listId: generateChannelId(), type: 'movie', items: movies });
-          addRow(name + ' (Movies)', 'customlist:v1:' + JSON.stringify(mPayload), 'movie', true, 'Custom Lists');
+          addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(mPayload), 'movie', true, 'Custom Lists');
           const sPayload = Object.assign({}, updatedPayload, { listId: generateChannelId(), type: 'series', items: series });
-          addRow(name + ' (Shows)', 'customlist:v1:' + JSON.stringify(sPayload), 'series', true, 'Custom Lists');
+          addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(sPayload), 'series', true, 'Custom Lists');
         } else {
           addRow(name, 'customlist:v1:' + JSON.stringify(updatedPayload), type, true, 'Custom Lists');
         }
@@ -82941,9 +82931,9 @@ async function submitCreateListModal() {
           const movies = initialItems.filter(it => (it.kind === 'movie' || it.type === 'movie' || (!it.kind && !it.type && !it.showId)));
           const series = initialItems.filter(it => (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || it.showId));
           const mPayload = Object.assign({}, payload, { listId: generateChannelId(), type: 'movie', items: movies });
-          addRow(name + ' (Movies)', 'customlist:v1:' + JSON.stringify(mPayload), 'movie', true, 'Custom Lists');
+          addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(mPayload), 'movie', true, 'Custom Lists');
           const sPayload = Object.assign({}, payload, { listId: generateChannelId(), type: 'series', items: series });
-          addRow(name + ' (Shows)', 'customlist:v1:' + JSON.stringify(sPayload), 'series', true, 'Custom Lists');
+          addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(sPayload), 'series', true, 'Custom Lists');
         } else {
           addRow(name, 'customlist:v1:' + JSON.stringify(payload), type, true, 'Custom Lists');
         }
@@ -87770,8 +87760,8 @@ async function openListDetailsPage(name, type, listUrl, preloaded, opts) {
         addRow(name || 'List', listUrl, type, true, 'New Releases');
       } else {
         if (type === 'mixed') {
-          addRow(mixedRowName(name || 'List', 'movie'), listUrl, 'movie', true, 'Custom');
-          addRow(mixedRowName(name || 'List', 'series'), listUrl, 'series', true, 'Custom');
+          addRow(mixedRowName(name || 'List'), listUrl, 'movie', true, 'Custom');
+          addRow(mixedRowName(name || 'List'), listUrl, 'series', true, 'Custom');
         } else {
           addRow(name || 'List', listUrl, type, true, 'Custom');
         }

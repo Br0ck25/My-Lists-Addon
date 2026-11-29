@@ -520,8 +520,8 @@ function handleMyListAddBtnClick(addBtn) {
     if (typeof showAddedToast === 'function') showAddedToast('Removed "' + name + '" from your Catalogs.');
   } else {
     if (type === 'mixed') {
-      addRow(mixedRowName(name, 'movie'), url, 'movie', true, 'Custom');
-      addRow(mixedRowName(name, 'series'), url, 'series', true, 'Custom');
+      addRow(mixedRowName(name), url, 'movie', true, 'Custom');
+      addRow(mixedRowName(name), url, 'series', true, 'Custom');
     } else {
       addRow(name, url, type, true, 'Custom');
     }

@@ -1,5 +1,6 @@
-// The two catalog rows of a mixed list are named "<list name> (Movies)" and "<list name> (Shows)". A list that already
-// ends in one of those words (renamed that way, or copied from a row) must not get a second suffix on top.
-function mixedRowName(name, kind) {
-  return stripMediaSuffix(name || '') + (kind === 'series' ? ' (Shows)' : ' (Movies)');
+// The two catalog rows of a mixed list (one movie, one series) are named after the list alone; the row's type label
+// ("- Movies" / "- Series") already tells them apart. A name that still ends in "(Movies)" or "(Shows)" -- renamed that
+// way, or copied from an older row -- is cleaned so no suffix is ever shown or stacked.
+function mixedRowName(name) {
+  return stripMediaSuffix(name || '');
 }

@@ -3942,18 +3942,7 @@ function syncCustomListToCatalogRows(slug, items, name, type) {
         if (name && entry.querySelectorAll('.url').length === 1) {
           const rowNameInput = entry.querySelector('.name');
           if (rowNameInput) {
-            const isMixed = type === 'mixed' || (!type && items.some((it) => it && (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || it.showId)) && items.some((it) => it && (it.kind === 'movie' || it.type === 'movie' || (!it.kind && !it.type && !it.showId))));
-            if (isMixed) {
-              if (payload.type === 'movie' && !name.toLowerCase().includes('(movies)')) {
-                rowNameInput.value = name + ' (Movies)';
-              } else if (payload.type === 'series' && !name.toLowerCase().includes('(shows)')) {
-                rowNameInput.value = name + ' (Shows)';
-              } else {
-                rowNameInput.value = name;
-              }
-            } else {
-              rowNameInput.value = name;
-            }
+            rowNameInput.value = name; // a mixed list's two rows share the list's plain name
             if (typeof updateShelfTitleText === 'function') updateShelfTitleText(entry);
           }
         }
