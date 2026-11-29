@@ -4062,7 +4062,7 @@ function renderCustomCollections() {
       : '';
 
     return '<div class="list-card" data-collection-id="' + escapeAttr(col.id) + '" style="flex-direction:column; align-items:stretch;">' +
-      '<div class="list-card-header">' +
+      '<div class="list-card-header">' + folderDragHandleHtml() +
         (coverHtml ? '<div class="u-mr-10px">' + coverHtml + '</div>' : '') +
         '<div class="list-card-body">' +
           '<div class="u-ai-center u-gap-8px u-mb-4px" style="display:flex; flex-wrap:wrap;">' +

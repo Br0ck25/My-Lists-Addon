@@ -54,3 +54,51 @@ function folderMoveButtonsHtml(group, col) {
   };
   return button(-1, 'Move up', at <= 0) + button(1, 'Move down', at < 0 || at >= group.folders.length - 1);
 }
+
+// Drag to reorder. idsByGroup: collection id -> its folder ids in the order the page now shows them. Only a list that
+// names exactly the folders the collection holds is applied.
+function applyCollectionFolderDrag(idsByGroup) {
+  const collections = collectionFoldersInShownOrder(loadCustomCollections());
+  let changed = false;
+  Object.keys(idsByGroup || {}).forEach(function (groupId) {
+    const slots = [];
+    collections.forEach(function (f, i) { if (f && collectionGroupInfo(f).id === groupId) slots.push(i); });
+    const ids = idsByGroup[groupId] || [];
+    const held = slots.map(function (i) { return collections[i]; });
+    const next = ids.map(function (id) { return held.find(function (f) { return f.id === id; }); });
+    if (next.length !== held.length || next.some(function (f) { return !f; })) return;
+    slots.forEach(function (slot, k) {
+      if (collections[slot] !== next[k]) changed = true;
+      collections[slot] = next[k];
+    });
+  });
+  if (!changed) return false;
+  try { localStorage.setItem(COLLECTION_FOLDER_ORDER_KEY, '1'); } catch (e) {}
+  saveCustomCollections(collections);
+  renderCustomCollections();
+  return true;
+}
+
+// What the page shows after a drag: each collection's folder ids, top to bottom.
+function collectionFolderDragOrderFromPage() {
+  const out = {};
+  document.querySelectorAll('#myCustomCollectionsResult details[data-collection-group]').forEach(function (group) {
+    out[group.getAttribute('data-collection-group')] = Array.prototype.map.call(group.querySelectorAll('.list-card[data-collection-id]'), function (card) { return card.getAttribute('data-collection-id'); });
+  });
+  return out;
+}
+
+// The grip at the left of a folder card. Binds the drag helper to the list the first time a card is drawn (the list's
+// own element is never replaced, only what is inside it, so one binding lasts).
+function folderDragHandleHtml() {
+  const box = document.getElementById('myCustomCollectionsResult');
+  if (box && typeof createSortableList === 'function') {
+    createSortableList(box, {
+      itemSelector: '.list-card[data-collection-id]',
+      handleSelector: '.collection-folder-drag-handle',
+      dragClass: 'dragging',
+      onReorder: function () { applyCollectionFolderDrag(collectionFolderDragOrderFromPage()); }
+    });
+  }
+  return '<span class="drag-handle-list collection-folder-drag-handle" title="Drag to reorder" data-act="appActNothing" data-act-stop><svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden="true" style="pointer-events:none; display:block;"><circle cx="2" cy="2" r="1.5"/><circle cx="2" cy="8" r="1.5"/><circle cx="2" cy="14" r="1.5"/><circle cx="8" cy="2" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="8" cy="14" r="1.5"/></svg></span>';
+}

@@ -733,3 +733,39 @@ describe("Streaming Services folder order", () => {
     assert.ok(client.__byId.get("myCustomCollectionsResult").innerHTML.includes('data-act="moveCollectionFolder"'));
   });
 });
+
+describe("dragging folders in a collection", () => {
+  const parent = { parentCollectionId: "col_mylists_family", parentCollectionName: "Family" };
+  const seed = (client) => {
+    client.call("saveCollectionGroups", [{ id: "col_mylists_family", name: "Family" }]);
+    client.call("saveCustomCollections", [
+      { id: "a", name: "A", lists: [], ...parent }, { id: "other", name: "Other", lists: [] },
+      { id: "b", name: "B", lists: [], ...parent }, { id: "c", name: "C", lists: [], ...parent }
+    ]);
+  };
+
+  it("every folder card has a drag handle", () => {
+    const client = loadClient();
+    seed(client);
+    client.call("renderCustomCollections");
+    const html = client.__byId.get("myCustomCollectionsResult").innerHTML;
+    assert.equal((html.match(/collection-folder-drag-handle/g) || []).length, 4);
+  });
+
+  it("applies the order a drag left on the page to that collection only, and keeps it", () => {
+    const client = loadClient();
+    seed(client);
+    client.call("applyCollectionFolderDrag", { col_mylists_family: ["c", "a", "b"] });
+    const stored = plain(client.call("loadCustomCollections")).map((f) => f.id);
+    assert.deepEqual(stored, ["c", "other", "a", "b"], "the family folders take the dragged order in their own slots; Other stays");
+    const sent = plain(client.call("buildNuvioCollectionsPayload", client.call("loadCustomCollections")));
+    assert.deepEqual(sent.find((c) => c.id === "col_mylists_family").folders.map((f) => f.id), ["c", "a", "b"]);
+  });
+
+  it("ignores a drag that names folders the collection does not hold", () => {
+    const client = loadClient();
+    seed(client);
+    client.call("applyCollectionFolderDrag", { col_mylists_family: ["a", "nope"] });
+    assert.deepEqual(plain(client.call("loadCustomCollections")).map((f) => f.id), ["a", "other", "b", "c"]);
+  });
+});
