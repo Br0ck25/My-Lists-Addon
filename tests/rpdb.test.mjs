@@ -105,16 +105,16 @@ describe("the /rpdb/ route spares the person's request limit", () => {
     assert.ok(log.posters[0].includes("/imdb/poster-default/" + imdb(1) + ".jpg?fallback=true"));
   });
 
-  it("asks RPDB at most 20 new posters a minute; the rest get the ordinary poster for now", async () => {
+  it("asks RPDB at most 60 new posters a minute; the rest get the ordinary poster for now", async () => {
     const log = stubRpdb();
     const inst = await install({ rpdb: true, rpdbKey: newKey() });
-    // The 20 are counted per clock minute; a run that straddles a boundary
-    // gets a second budget and asks RPDB for more than 20.
+    // The 60 are counted per clock minute; a run that straddles a boundary
+    // gets a second budget and asks RPDB for more than 60.
     await awaitFreshRateWindow();
     const statuses = [];
-    for (let i = 0; i < 26; i++) statuses.push((await call(inst.env, `/rpdb/${inst.id}/${imdb(100 + i)}.jpg`)).status);
-    assert.equal(log.posters.length, 20);
-    assert.equal(statuses.filter((s) => s === 200).length, 20);
+    for (let i = 0; i < 66; i++) statuses.push((await call(inst.env, `/rpdb/${inst.id}/${imdb(100 + i)}.jpg`)).status);
+    assert.equal(log.posters.length, 60);
+    assert.equal(statuses.filter((s) => s === 200).length, 60);
     const over = await call(inst.env, `/rpdb/${inst.id}/${imdb(999)}.jpg`);
     assert.equal(over.status, 302);
     assert.equal(over.headers.get("location"), `https://images.metahub.space/poster/medium/${imdb(999)}/img`);

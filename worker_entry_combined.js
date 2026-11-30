@@ -34,7 +34,7 @@ const WORKER_BUILD_DATE = "2026-11-30";
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "9d9e6dd33b";
+const WORKER_BUILD = "41ed93265d";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -1524,7 +1524,7 @@ const RPDB_KEEP_SECONDS = 30 * 86400;
 // New posters fetched per key per minute. A page of uncached titles is spread
 // over several minutes (the rest show the ordinary poster meanwhile) instead of
 // being fired at RPDB at once.
-const RPDB_FETCHES_PER_MINUTE = 20;
+const RPDB_FETCHES_PER_MINUTE = 60;
 // Stop asking RPDB once this share of the key's monthly limit is used, per its
 // own /requests answer (kept RPDB_USAGE_TTL_SECONDS).
 const RPDB_STOP_AT_SHARE = 0.95;
@@ -40210,7 +40210,7 @@ if ('serviceWorker' in navigator) {
           <p class="u-m-3px_0_0 u-c-v_muted u-fs-v_font_size_sm u-lh-1_35">Replaces poster artwork in Stremio and Nuvio. Turns Better Posters and Pictorium off, because only one can draw a poster.</p>
           <details class="u-mt-6px u-fs-v_font_size_sm u-c-v_muted">
             <summary class="u-cur-pointer u-c-v_accent u-fw-600">How your request limit is protected</summary>
-            <p class="u-m-4px_0_0">Every poster RatingPosterDB sends counts against your key's monthly limit, so posters are not loaded from it directly. This add-on fetches each poster once, keeps it for three days, and shows it to every device from that copy. It asks RatingPosterDB for at most 20 new posters a minute, so a page of new titles fills in over a few minutes (the ordinary poster shows meanwhile), and it stops asking once 95% of your monthly limit is used. Only titles with an IMDb ID are affected. Airing Next and date badges are not drawn over these posters. The website keeps its normal posters.</p>
+            <p class="u-m-4px_0_0">Every poster RatingPosterDB sends counts against your key's monthly limit, so posters are not loaded from it directly. This add-on fetches each poster once, keeps it for three days, and shows it to every device from that copy. It asks RatingPosterDB for at most 60 new posters a minute, so a page of new titles fills in within a minute or two (the ordinary poster shows meanwhile), and it stops asking once 95% of your monthly limit is used. Only titles with an IMDb ID are affected. Airing Next and date badges are not drawn over these posters. The website keeps its normal posters.</p>
           </details>
         </div>
         <label class="ui-toggle" aria-label="Use RatingPosterDB artwork">

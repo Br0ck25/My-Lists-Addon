@@ -1501,7 +1501,7 @@ const RPDB_KEEP_SECONDS = 30 * 86400;
 // New posters fetched per key per minute. A page of uncached titles is spread
 // over several minutes (the rest show the ordinary poster meanwhile) instead of
 // being fired at RPDB at once.
-const RPDB_FETCHES_PER_MINUTE = 20;
+const RPDB_FETCHES_PER_MINUTE = 60;
 // Stop asking RPDB once this share of the key's monthly limit is used, per its
 // own /requests answer (kept RPDB_USAGE_TTL_SECONDS).
 const RPDB_STOP_AT_SHARE = 0.95;
