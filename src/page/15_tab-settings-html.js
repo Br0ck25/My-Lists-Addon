@@ -186,6 +186,26 @@
           </div>
           <p id="rpdbKeyStatus" class="u-m-4px_0_0 u-fs-v_font_size_xs" style="color:var(--muted);">Your key starts with t1- to t4- and is in the email RatingPosterDB sent you, or at ratingposterdb.com after you log in with Patreon. Test key shows whether it works and how much of this month's limit is used.</p>
         </div>
+        <div class="settings-toggle-row u-p-0_0_0 u-bdb-none">
+          <div class="u-flex-1 u-minw-0 u-pr-12px">
+            <span class="u-fw-600 u-fs-v_font_size_base u-c-v_text">Use RatingPosterDB backdrops</span>
+            <p class="u-m-3px_0_0 u-c-v_muted u-fs-v_font_size_sm u-lh-1_35">Replaces the large background image on a title's page. Needs a tier 2 or higher key (it starts with t2-, t3- or t4-); with any other key the usual background stays.</p>
+          </div>
+          <label class="ui-toggle" aria-label="Use RatingPosterDB backdrops">
+            <input type="checkbox" id="rpdbBackdropsCheckbox" ${initialKeys.rpdbBackdrops ? 'checked' : ''} data-act="toggleBetterPostersSetting" data-act-args="[&quot;rpdbBackdrops&quot;,&quot;@checked&quot;]">
+            <span class="ui-toggle-slider"></span>
+          </label>
+        </div>
+        <div class="settings-toggle-row u-p-0_0_0 u-bdb-none">
+          <div class="u-flex-1 u-minw-0 u-pr-12px">
+            <span class="u-fw-600 u-fs-v_font_size_base u-c-v_text">Use RatingPosterDB logos</span>
+            <p class="u-m-3px_0_0 u-c-v_muted u-fs-v_font_size_sm u-lh-1_35">Replaces the title logo on a title's page. Needs a tier 2 or higher key. Backdrops and logos count against your monthly limit like posters do, and are kept for three days the same way.</p>
+          </div>
+          <label class="ui-toggle" aria-label="Use RatingPosterDB logos">
+            <input type="checkbox" id="rpdbLogosCheckbox" ${initialKeys.rpdbLogos ? 'checked' : ''} data-act="toggleBetterPostersSetting" data-act-args="[&quot;rpdbLogos&quot;,&quot;@checked&quot;]">
+            <span class="ui-toggle-slider"></span>
+          </label>
+        </div>
       </div>
     </div>
 

@@ -27,14 +27,14 @@
 // pasted file is live (docs/RELEASES.md). build.py fills in both; nobody
 // raises a number by hand. The date is the day the code last changed (see
 // build_date in build.py).
-const WORKER_BUILD_DATE = "2026-11-29";
+const WORKER_BUILD_DATE = "2026-11-30";
 
 // A fingerprint of the exact sources this file was built from. build.py fills
 // in the placeholder below with the first 10 characters of the SHA-256 of
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "98eaaf8cd7";
+const WORKER_BUILD = "9d9e6dd33b";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -1509,6 +1509,13 @@ const RPDB_KEY_RE = /^t[0-9]-[A-Za-z0-9_-]{3,64}$/;
 function isValidRpdbKey(v) {
   return typeof v === "string" && RPDB_KEY_RE.test(v);
 }
+// The tier a key belongs to, read from its first two characters (t1- ... t4-, as RPDB documents them); 0 for the free
+// key or anything that is not an RPDB key. Backdrops and logos need tier 2 or higher.
+const RPDB_ART_MIN_TIER = 2;
+function rpdbKeyTier(v) {
+  const m = /^t(\d)-/.exec(String(v || ""));
+  return m ? Number(m[1]) : 0;
+}
 // A stored poster is good this long before it is fetched again (RPDB's ratings
 // move slowly), and kept this long so an RPDB outage or a spent limit still
 // has something to show.
@@ -1593,6 +1600,8 @@ const INSTALL_CONFIG_FIELDS = [
   { name: "betterPostersAge", kind: "flag", requires: "betterPosters" },
   { name: "rpdb", kind: "flag" },
   { name: "rpdbKey", kind: "choice", default: "", requires: "rpdb", valid: isValidRpdbKey },
+  { name: "rpdbBackdrops", kind: "flag", requires: "rpdb" },
+  { name: "rpdbLogos", kind: "flag", requires: "rpdb" },
   { name: "pictorium", kind: "flag" },
   { name: "pictoriumUrl", kind: "choice", default: "", requires: "pictorium", valid: isValidPictoriumTemplate },
   // Off hands every title's detail page to another add-on: the manifest stops
@@ -20546,12 +20555,12 @@ async function rpdbMayFetch(env, ctx, key, hash) {
 
 // One request to RPDB. fallback=true makes RPDB itself answer with the ordinary
 // poster for a title it has no ratings for, so a miss is still a picture.
-async function rpdbFetchUpstream(env, ctx, key, hash, imdbId) {
-  const flightKey = hash + ":" + imdbId;
+async function rpdbFetchUpstream(env, ctx, key, hash, imdbId, art) { // art: a backdrop or logo (rpdbart), else the poster
+  const flightKey = hash + ":" + (art ? art.stored : imdbId);
   if (RPDB_IN_FLIGHT.has(flightKey)) return RPDB_IN_FLIGHT.get(flightKey);
   const p = (async () => {
     try {
-      const res = await fetchWithTimeout(`${RPDB_ORIGIN}/${key}/imdb/poster-default/${imdbId}.jpg?fallback=true`, {
+      const res = await fetchWithTimeout(`${RPDB_ORIGIN}/${key}/imdb/${art ? art.path : "poster-default/" + imdbId + ".jpg"}?fallback=true`, {
         headers: { "User-Agent": `my-lists-addon/${ADDON_VERSION}` },
       }, RPDB_FETCH_TIMEOUT_MS);
       if (res.status === 401 || res.status === 403 || res.status === 429 || res.status >= 500) {
@@ -20564,7 +20573,7 @@ async function rpdbFetchUpstream(env, ctx, key, hash, imdbId) {
       if (!res.ok || !contentType.startsWith("image/")) return null;
       const bytes = await res.arrayBuffer();
       if (!bytes.byteLength || bytes.byteLength > RPDB_MAX_BYTES) return null;
-      await rpdbWriteStored(env, hash, imdbId, bytes, contentType);
+      await rpdbWriteStored(env, hash, art ? art.stored : imdbId, bytes, contentType);
       return { bytes, contentType };
     } catch {
       return null;
@@ -23684,6 +23693,82 @@ async function buildChannelMeta(entry, origin, opts = {}) {
 // mdblist's json feeds (public list feed and the REST API) are both either a
 // flat array of items, or an object with `movies` / `shows` arrays depending
 // on list contents. This normalizes + filters + maps either shape to metas.
+// RatingPosterDB backdrops and logos, through this Worker, like the posters (serveRpdbPoster, 05_catalog-core.js).
+//
+//   /rpdb/<install config>/backdrop/<imdb id>.jpg   -> RPDB backdrop-default
+//   /rpdb/<install config>/logo/<imdb id>.png       -> RPDB logo-default
+//
+// RPDB serves both only to tier 2 and higher keys, so the tier is read from the key itself (rpdbKeyTier) and a lower
+// key is never asked: RPDB would refuse it with a 403, and a refused key is left alone for a while -- which would take
+// its posters down with it. Each has its own switch in the install (rpdbBackdrops, rpdbLogos). Copies, the per-minute
+// cap, the monthly-limit stop and the back-off are the poster's, shared per key. Whatever cannot be served is a short
+// redirect to the ordinary backdrop or logo, never an error tile.
+const RPDB_ART = {
+  backdrop: { flag: "rpdbBackdrops", dir: "backdrop-default", ext: "jpg", stored: "bd-", meta: "background" },
+  logo: { flag: "rpdbLogos", dir: "logo-default", ext: "png", stored: "logo-", meta: "logo" },
+};
+
+function rpdbArtRoute(request, env, ctx, path) {
+  const m = path.match(/^\/rpdb\/([^/]+)\/(backdrop|logo)\/(tt\d+)\.(jpg|png)$/);
+  if (!m || (request.method !== "GET" && request.method !== "HEAD")) return null;
+  if (RPDB_ART[m[2]].ext !== m[4]) return new Response(null, { status: 404 });
+  return serveRpdbArt(env, ctx, safeDecodeURIComponent(m[1]), m[2], m[3]);
+}
+
+function rpdbArtFallbackResponse(art, imdbId) {
+  return new Response(null, {
+    status: 302,
+    headers: {
+      "Location": `https://images.metahub.space/${art.meta}/medium/${imdbId}/img`,
+      "Cache-Control": "public, max-age=300",
+      "Access-Control-Allow-Origin": "*",
+    },
+  });
+}
+
+async function serveRpdbArt(env, ctx, configParam, kind, imdbId) {
+  const spec = RPDB_ART[kind];
+  if (!spec || !RPDB_IMDB_RE.test(imdbId)) return new Response(null, { status: 404 });
+  const art = { stored: spec.stored + imdbId, path: `${spec.dir}/${imdbId}.${spec.ext}` };
+  let cfg = null;
+  try { cfg = await resolveConfig(configParam, env); } catch {}
+  if (!cfg || !cfg.rpdb || !cfg[spec.flag] || !isValidRpdbKey(cfg.rpdbKey) || rpdbKeyTier(cfg.rpdbKey) < RPDB_ART_MIN_TIER) {
+    return rpdbArtFallbackResponse(spec, imdbId);
+  }
+  const key = cfg.rpdbKey;
+  const hash = await rpdbKeyHash(key);
+  const stored = await rpdbReadStored(env, hash, art.stored);
+  if (stored && Date.now() - stored.at < RPDB_REFRESH_MS) return rpdbImageResponse(stored.bytes, stored.contentType);
+  if (stored) {
+    // Stale: served at once, refreshed behind the response.
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil((async () => {
+        if (await rpdbMayFetch(env, ctx, key, hash)) await rpdbFetchUpstream(env, ctx, key, hash, imdbId, art);
+      })());
+    }
+    return rpdbImageResponse(stored.bytes, stored.contentType);
+  }
+  if (!(await rpdbMayFetch(env, ctx, key, hash))) return rpdbArtFallbackResponse(spec, imdbId);
+  const got = await rpdbFetchUpstream(env, ctx, key, hash, imdbId, art);
+  return got ? rpdbImageResponse(got.bytes, got.contentType) : rpdbArtFallbackResponse(spec, imdbId);
+}
+
+// A title page's background and logo from RatingPosterDB, for whichever of the two switches is on. The poster itself
+// is left to the poster code. Untouched without a tier 2+ key, with Pictorium drawing the artwork instead, or for a
+// title with no IMDb id.
+function applyRpdbArtToMeta(meta, cfg, origin, configParam) {
+  if (!meta || typeof meta !== "object" || !cfg || !cfg.rpdb || !origin || !configParam) return meta;
+  if (!isValidRpdbKey(cfg.rpdbKey) || rpdbKeyTier(cfg.rpdbKey) < RPDB_ART_MIN_TIER) return meta;
+  if (cfg.pictorium && isValidPictoriumTemplate(cfg.pictoriumUrl)) return meta;
+  if (!cfg.rpdbBackdrops && !cfg.rpdbLogos) return meta;
+  const imdbId = betterPostersImdbId(meta);
+  if (!imdbId) return meta;
+  const base = `${origin}/rpdb/${encodeURIComponent(configParam)}`;
+  const out = { ...meta };
+  if (cfg.rpdbBackdrops) out.background = `${base}/backdrop/${imdbId}.jpg`;
+  if (cfg.rpdbLogos) out.logo = `${base}/logo/${imdbId}.png`;
+  return out;
+}
 // Comments out of the JavaScript that is sent to browsers.
 //
 // The sources are full of comments: why something is done a certain way, which bug a line
@@ -40141,6 +40226,26 @@ if ('serviceWorker' in navigator) {
             <button type="button" class="secondary lc-btn u-br-v_radius_pill" data-act="testRpdbKey" data-act-args="[&quot;@self&quot;]">Test key</button>
           </div>
           <p id="rpdbKeyStatus" class="u-m-4px_0_0 u-fs-v_font_size_xs" style="color:var(--muted);">Your key starts with t1- to t4- and is in the email RatingPosterDB sent you, or at ratingposterdb.com after you log in with Patreon. Test key shows whether it works and how much of this month's limit is used.</p>
+        </div>
+        <div class="settings-toggle-row u-p-0_0_0 u-bdb-none">
+          <div class="u-flex-1 u-minw-0 u-pr-12px">
+            <span class="u-fw-600 u-fs-v_font_size_base u-c-v_text">Use RatingPosterDB backdrops</span>
+            <p class="u-m-3px_0_0 u-c-v_muted u-fs-v_font_size_sm u-lh-1_35">Replaces the large background image on a title's page. Needs a tier 2 or higher key (it starts with t2-, t3- or t4-); with any other key the usual background stays.</p>
+          </div>
+          <label class="ui-toggle" aria-label="Use RatingPosterDB backdrops">
+            <input type="checkbox" id="rpdbBackdropsCheckbox" ${initialKeys.rpdbBackdrops ? 'checked' : ''} data-act="toggleBetterPostersSetting" data-act-args="[&quot;rpdbBackdrops&quot;,&quot;@checked&quot;]">
+            <span class="ui-toggle-slider"></span>
+          </label>
+        </div>
+        <div class="settings-toggle-row u-p-0_0_0 u-bdb-none">
+          <div class="u-flex-1 u-minw-0 u-pr-12px">
+            <span class="u-fw-600 u-fs-v_font_size_base u-c-v_text">Use RatingPosterDB logos</span>
+            <p class="u-m-3px_0_0 u-c-v_muted u-fs-v_font_size_sm u-lh-1_35">Replaces the title logo on a title's page. Needs a tier 2 or higher key. Backdrops and logos count against your monthly limit like posters do, and are kept for three days the same way.</p>
+          </div>
+          <label class="ui-toggle" aria-label="Use RatingPosterDB logos">
+            <input type="checkbox" id="rpdbLogosCheckbox" ${initialKeys.rpdbLogos ? 'checked' : ''} data-act="toggleBetterPostersSetting" data-act-args="[&quot;rpdbLogos&quot;,&quot;@checked&quot;]">
+            <span class="ui-toggle-slider"></span>
+          </label>
         </div>
       </div>
     </div>
@@ -80239,7 +80344,7 @@ async function loadCreatorSync(opts) {
         { key: 'betterPostersTrendTags', id: 'betterPostersTrendTagsCheckbox' },
         { key: 'betterPostersQuality', id: 'betterPostersQualityCheckbox' },
         { key: 'betterPostersAge', id: 'betterPostersAgeCheckbox' },
-        { key: 'rpdb', id: 'rpdbCheckbox' },
+        { key: 'rpdb', id: 'rpdbCheckbox' }, { key: 'rpdbBackdrops', id: 'rpdbBackdropsCheckbox' }, { key: 'rpdbLogos', id: 'rpdbLogosCheckbox' },
         { key: 'pictorium', id: 'pictoriumCheckbox' },
         { key: 'provideMetadata', id: 'provideMetadataCheckbox' },
       ].forEach(({ key, id }) => {
@@ -84904,7 +85009,7 @@ function collectKeys() {
     betterPostersQuality: getBetterPostersSetting('betterPostersQuality', false),
     betterPostersAge: getBetterPostersSetting('betterPostersAge', false),
     rpdb: getBetterPostersSetting('rpdb', false),
-    rpdbKey: getBetterPostersChoice('rpdbKey', ''),
+    rpdbKey: getBetterPostersChoice('rpdbKey', ''), rpdbBackdrops: getBetterPostersSetting('rpdbBackdrops', false), rpdbLogos: getBetterPostersSetting('rpdbLogos', false),
     pictorium: getBetterPostersSetting('pictorium', false),
     pictoriumUrl: getBetterPostersChoice('pictoriumUrl', ''),
     provideMetadata: getBetterPostersSetting('provideMetadata', true),
@@ -85224,7 +85329,7 @@ const BETTER_POSTERS_TOGGLES = [
   { key: 'betterPostersTrendTags', id: 'betterPostersTrendTagsCheckbox', on: true },
   { key: 'betterPostersQuality', id: 'betterPostersQualityCheckbox', on: false },
   { key: 'betterPostersAge', id: 'betterPostersAgeCheckbox', on: false },
-  { key: 'rpdb', id: 'rpdbCheckbox', on: false },
+  { key: 'rpdb', id: 'rpdbCheckbox', on: false }, { key: 'rpdbBackdrops', id: 'rpdbBackdropsCheckbox', on: false }, { key: 'rpdbLogos', id: 'rpdbLogosCheckbox', on: false },
   { key: 'pictorium', id: 'pictoriumCheckbox', on: false },
   { key: 'provideMetadata', id: 'provideMetadataCheckbox', on: true },
 ];
@@ -121328,6 +121433,8 @@ async function stremioMetaItem(env, ctx, url, m) {
       if (metaConfig.betterPosters || metaArt.pictoriumTemplate || metaArt.rpdbBase) {
         meta = applyBetterPosterToMeta(meta, metaArt);
       }
+      // RatingPosterDB backdrop and logo, for the title's own page (tier 2 and up, each its own switch).
+      meta = applyRpdbArtToMeta(meta, metaConfig, url.origin, config);
       return jsonPublic(
         { meta },
         200,
@@ -121540,7 +121647,7 @@ function handlePosterAndSupportRoutes(request, env, ctx, url, path) {
   if (path === "/reconnect-poster.svg") return reconnectPosterSvg(url);
   if (path === "/api/safe-poster") return apiSafePoster(url);
   if (path.startsWith("/bp/") && (request.method === "GET" || request.method === "HEAD")) return betterPosterImage(request, env, ctx, url, path);
-  const rpdbMatch = path.match(/^\/rpdb\/([^/]+)\/(tt\d+)\.jpg$/);
+  const rpdbArt = rpdbArtRoute(request, env, ctx, path); if (rpdbArt) return rpdbArt; const rpdbMatch = path.match(/^\/rpdb\/([^/]+)\/(tt\d+)\.jpg$/);
   if (rpdbMatch && (request.method === "GET" || request.method === "HEAD")) return rpdbPosterImage(env, ctx, rpdbMatch);
   if (path === "/api/support-goal" && request.method === "GET") return apiSupportGoal(env);
   if (path === "/api/site-notice" && request.method === "GET") return apiSiteNotice(env);

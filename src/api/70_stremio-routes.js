@@ -549,6 +549,8 @@ async function stremioMetaItem(env, ctx, url, m) {
       if (metaConfig.betterPosters || metaArt.pictoriumTemplate || metaArt.rpdbBase) {
         meta = applyBetterPosterToMeta(meta, metaArt);
       }
+      // RatingPosterDB backdrop and logo, for the title's own page (tier 2 and up, each its own switch).
+      meta = applyRpdbArtToMeta(meta, metaConfig, url.origin, config);
       return jsonPublic(
         { meta },
         200,

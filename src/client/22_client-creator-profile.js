@@ -3462,7 +3462,7 @@ async function loadCreatorSync(opts) {
         { key: 'betterPostersTrendTags', id: 'betterPostersTrendTagsCheckbox' },
         { key: 'betterPostersQuality', id: 'betterPostersQualityCheckbox' },
         { key: 'betterPostersAge', id: 'betterPostersAgeCheckbox' },
-        { key: 'rpdb', id: 'rpdbCheckbox' },
+        { key: 'rpdb', id: 'rpdbCheckbox' }, { key: 'rpdbBackdrops', id: 'rpdbBackdropsCheckbox' }, { key: 'rpdbLogos', id: 'rpdbLogosCheckbox' },
         { key: 'pictorium', id: 'pictoriumCheckbox' },
         { key: 'provideMetadata', id: 'provideMetadataCheckbox' },
       ].forEach(({ key, id }) => {

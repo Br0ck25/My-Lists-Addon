@@ -1486,6 +1486,13 @@ const RPDB_KEY_RE = /^t[0-9]-[A-Za-z0-9_-]{3,64}$/;
 function isValidRpdbKey(v) {
   return typeof v === "string" && RPDB_KEY_RE.test(v);
 }
+// The tier a key belongs to, read from its first two characters (t1- ... t4-, as RPDB documents them); 0 for the free
+// key or anything that is not an RPDB key. Backdrops and logos need tier 2 or higher.
+const RPDB_ART_MIN_TIER = 2;
+function rpdbKeyTier(v) {
+  const m = /^t(\d)-/.exec(String(v || ""));
+  return m ? Number(m[1]) : 0;
+}
 // A stored poster is good this long before it is fetched again (RPDB's ratings
 // move slowly), and kept this long so an RPDB outage or a spent limit still
 // has something to show.
@@ -1570,6 +1577,8 @@ const INSTALL_CONFIG_FIELDS = [
   { name: "betterPostersAge", kind: "flag", requires: "betterPosters" },
   { name: "rpdb", kind: "flag" },
   { name: "rpdbKey", kind: "choice", default: "", requires: "rpdb", valid: isValidRpdbKey },
+  { name: "rpdbBackdrops", kind: "flag", requires: "rpdb" },
+  { name: "rpdbLogos", kind: "flag", requires: "rpdb" },
   { name: "pictorium", kind: "flag" },
   { name: "pictoriumUrl", kind: "choice", default: "", requires: "pictorium", valid: isValidPictoriumTemplate },
   // Off hands every title's detail page to another add-on: the manifest stops

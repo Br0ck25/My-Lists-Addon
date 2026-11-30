@@ -10,7 +10,7 @@ function handlePosterAndSupportRoutes(request, env, ctx, url, path) {
   if (path === "/reconnect-poster.svg") return reconnectPosterSvg(url);
   if (path === "/api/safe-poster") return apiSafePoster(url);
   if (path.startsWith("/bp/") && (request.method === "GET" || request.method === "HEAD")) return betterPosterImage(request, env, ctx, url, path);
-  const rpdbMatch = path.match(/^\/rpdb\/([^/]+)\/(tt\d+)\.jpg$/);
+  const rpdbArt = rpdbArtRoute(request, env, ctx, path); if (rpdbArt) return rpdbArt; const rpdbMatch = path.match(/^\/rpdb\/([^/]+)\/(tt\d+)\.jpg$/);
   if (rpdbMatch && (request.method === "GET" || request.method === "HEAD")) return rpdbPosterImage(env, ctx, rpdbMatch);
   if (path === "/api/support-goal" && request.method === "GET") return apiSupportGoal(env);
   if (path === "/api/site-notice" && request.method === "GET") return apiSiteNotice(env);

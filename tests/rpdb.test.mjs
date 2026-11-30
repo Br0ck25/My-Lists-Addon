@@ -1,5 +1,8 @@
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 
 // RatingPosterDB artwork: posters come through this Worker's /rpdb/ route so a
 // person's monthly request limit is not spent by every render.
@@ -34,7 +37,8 @@ function stubRpdb(opts = {}) {
     }
     log.posters.push(url);
     if (opts.posterStatus) return new Response("no", { status: opts.posterStatus });
-    return new Response(new Uint8Array([1, 2, 3, 4, 5]), { status: 200, headers: { "content-type": "image/jpeg" } });
+    const type = url.includes("/logo-default/") ? "image/png" : "image/jpeg";
+    return new Response(new Uint8Array([1, 2, 3, 4, 5]), { status: 200, headers: { "content-type": type } });
   };
   return log;
 }
@@ -188,5 +192,109 @@ describe("Test key", () => {
     const junk = await call(env, "/api/rpdb-check", { method: "POST", json: { key: "../../x" } });
     assert.equal(junk.status, 400);
     assert.equal(log.isValid, 1);
+  });
+});
+
+
+// Server functions that are not exported from the Worker: the bundle is loaded once more with them added.
+let __fns;
+async function serverFns() {
+  if (!__fns) {
+    const src = readFileSync(new URL("../worker_entry_combined.js", import.meta.url), "utf8");
+    const file = `${tmpdir()}/mla-rpdb-${process.pid}-${Date.now()}.mjs`;
+    writeFileSync(file, src + "\nexport const __fns = { applyRpdbArtToMeta, resolveConfig, rpdbKeyTier };\n");
+    try { __fns = (await import(pathToFileURL(file).href)).__fns; } finally { unlinkSync(file); }
+  }
+  return __fns;
+}
+
+describe("RatingPosterDB backdrops and logos", () => {
+  const META = (extra = {}) => ({ id: SHOW, type: "series", name: "S", poster: "p", background: "https://tmdb.example/bg.jpg", logo: "https://tmdb.example/logo.png", ...extra });
+  const ON = { rpdb: true, rpdbBackdrops: true, rpdbLogos: true };
+
+  it("reads a key's tier from its first characters", async () => {
+    const { rpdbKeyTier } = await serverFns();
+    assert.deepEqual(["t0-free-rpdb", "t1-abc", "t2-abc", "t4-abc", "x2-abc", "", undefined].map(rpdbKeyTier), [0, 1, 2, 4, 0, 0, 0]);
+  });
+
+  it("serves a backdrop from RPDB once, then from its copy, apart from the poster's copy", async () => {
+    const log = stubRpdb();
+    const inst = await install({ ...ON, rpdbKey: "t2-art-key-1" });
+    const first = await call(inst.env, `/rpdb/${inst.id}/backdrop/${imdb(1)}.jpg`);
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get("content-type"), "image/jpeg");
+    await call(inst.env, `/rpdb/${inst.id}/backdrop/${imdb(1)}.jpg`);
+    assert.equal(log.posters.length, 1, "one RPDB request for two renders");
+    assert.ok(log.posters[0].endsWith(`/imdb/backdrop-default/${imdb(1)}.jpg?fallback=true`), log.posters[0]);
+    await call(inst.env, `/rpdb/${inst.id}/${imdb(1)}.jpg`);
+    assert.equal(log.posters.length, 2, "the poster of the same title is its own copy");
+  });
+
+  it("serves a logo as a PNG", async () => {
+    const log = stubRpdb();
+    const inst = await install({ ...ON, rpdbKey: "t3-art-key-2" });
+    const r = await call(inst.env, `/rpdb/${inst.id}/logo/${imdb(2)}.png`);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("content-type"), "image/png");
+    assert.ok(log.posters[0].endsWith(`/imdb/logo-default/${imdb(2)}.png?fallback=true`), log.posters[0]);
+  });
+
+  it("does not ask RPDB for a backdrop or logo with a tier 1 key, and does not hurt its posters", async () => {
+    const log = stubRpdb();
+    const inst = await install({ ...ON, rpdbKey: "t1-art-key-3" });
+    const bd = await call(inst.env, `/rpdb/${inst.id}/backdrop/${imdb(3)}.jpg`);
+    assert.equal(bd.status, 302);
+    assert.equal(bd.headers.get("location"), `https://images.metahub.space/background/medium/${imdb(3)}/img`);
+    const lg = await call(inst.env, `/rpdb/${inst.id}/logo/${imdb(3)}.png`);
+    assert.equal(lg.status, 302);
+    assert.equal(lg.headers.get("location"), `https://images.metahub.space/logo/medium/${imdb(3)}/img`);
+    assert.equal(log.posters.length, 0, "RPDB was never asked");
+    assert.equal((await call(inst.env, `/rpdb/${inst.id}/${imdb(3)}.jpg`)).status, 200, "the poster still comes from RPDB");
+  });
+
+  it("falls back to the ordinary backdrop when the switch is off", async () => {
+    const log = stubRpdb();
+    const inst = await install({ rpdb: true, rpdbBackdrops: false, rpdbKey: "t2-art-key-4" });
+    const r = await call(inst.env, `/rpdb/${inst.id}/backdrop/${imdb(4)}.jpg`);
+    assert.equal(r.status, 302);
+    assert.equal(log.posters.length, 0);
+  });
+
+  it("keeps the two switches in the install, only while RatingPosterDB is on", async () => {
+    const { resolveConfig } = await serverFns();
+    const on = await install({ ...ON, rpdbKey: "t2-art-key-5" });
+    const cfg = await resolveConfig(on.id, on.env);
+    assert.equal(cfg.rpdbBackdrops, true);
+    assert.equal(cfg.rpdbLogos, true);
+    const off = await install({ rpdb: false, rpdbBackdrops: true, rpdbLogos: true, rpdbKey: "t2-art-key-6" });
+    const cfg2 = await resolveConfig(off.id, off.env);
+    assert.equal(cfg2.rpdbBackdrops, false);
+    assert.equal(cfg2.rpdbLogos, false);
+  });
+
+  it("swaps a title page's background and logo, each only when its switch is on and the key is tier 2 or higher", async () => {
+    const { applyRpdbArtToMeta } = await serverFns();
+    const art = (cfg, meta = META()) => applyRpdbArtToMeta(meta, { rpdbKey: "t2-keyxx", ...cfg }, "https://example.test", "cfgid");
+    const both = art(ON);
+    assert.equal(both.background, `https://example.test/rpdb/cfgid/backdrop/${SHOW}.jpg`);
+    assert.equal(both.logo, `https://example.test/rpdb/cfgid/logo/${SHOW}.png`);
+    assert.equal(both.poster, "p", "the poster is left to the poster code");
+    const bdOnly = art({ rpdb: true, rpdbBackdrops: true });
+    assert.equal(bdOnly.logo, "https://tmdb.example/logo.png");
+    assert.ok(bdOnly.background.includes("/backdrop/"));
+    assert.deepEqual(art({ ...ON, rpdbKey: "t1-keyxx" }), META(), "tier 1 keeps the usual artwork");
+    assert.deepEqual(art({ ...ON, rpdbKey: "t0-free-rpdb" }), META());
+    assert.deepEqual(art({ ...ON, rpdb: false }), META());
+    assert.deepEqual(art({ ...ON, pictorium: true, pictoriumUrl: "https://p.example.com/api/poster/{type}/{tmdb_id|imdb_id}?u=1" }), META(), "Pictorium draws the artwork instead");
+    assert.deepEqual(art(ON, META({ id: "tmdb:603" })), META({ id: "tmdb:603" }), "no IMDb id, no RPDB art");
+    assert.deepEqual(art({ ...ON, rpdbKey: "bad key" }), META());
+  });
+
+  it("is in Settings, under the RatingPosterDB switch", async () => {
+    const html = (await call(makeEnv({}), "/")).text;
+    assert.match(html, /id="rpdbBackdropsCheckbox"/);
+    assert.match(html, /id="rpdbLogosCheckbox"/);
+    assert.match(html, /Use RatingPosterDB backdrops/);
+    assert.match(html, /Use RatingPosterDB logos/);
   });
 });

@@ -645,7 +645,7 @@ function collectKeys() {
     betterPostersQuality: getBetterPostersSetting('betterPostersQuality', false),
     betterPostersAge: getBetterPostersSetting('betterPostersAge', false),
     rpdb: getBetterPostersSetting('rpdb', false),
-    rpdbKey: getBetterPostersChoice('rpdbKey', ''),
+    rpdbKey: getBetterPostersChoice('rpdbKey', ''), rpdbBackdrops: getBetterPostersSetting('rpdbBackdrops', false), rpdbLogos: getBetterPostersSetting('rpdbLogos', false),
     pictorium: getBetterPostersSetting('pictorium', false),
     pictoriumUrl: getBetterPostersChoice('pictoriumUrl', ''),
     provideMetadata: getBetterPostersSetting('provideMetadata', true),
@@ -965,7 +965,7 @@ const BETTER_POSTERS_TOGGLES = [
   { key: 'betterPostersTrendTags', id: 'betterPostersTrendTagsCheckbox', on: true },
   { key: 'betterPostersQuality', id: 'betterPostersQualityCheckbox', on: false },
   { key: 'betterPostersAge', id: 'betterPostersAgeCheckbox', on: false },
-  { key: 'rpdb', id: 'rpdbCheckbox', on: false },
+  { key: 'rpdb', id: 'rpdbCheckbox', on: false }, { key: 'rpdbBackdrops', id: 'rpdbBackdropsCheckbox', on: false }, { key: 'rpdbLogos', id: 'rpdbLogosCheckbox', on: false },
   { key: 'pictorium', id: 'pictoriumCheckbox', on: false },
   { key: 'provideMetadata', id: 'provideMetadataCheckbox', on: true },
 ];

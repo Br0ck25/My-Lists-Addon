@@ -90,6 +90,7 @@ const REGEX_ROUTES = {
   "/^\\/lists\\/tmdb\\/collection\\/([0-9]+)(?:-([a-z0-9_-]+))?(?:\\.json)?$/i": "public: provider list page",
   "/^\\/lists\\/trakt\\/([^/]+)\\/([^/]+)(?:\\.json)?$/i": "public: provider list page",
   "/^\\/rpdb\\/([^/]+)\\/(tt\\d+)\\.jpg$/": "public: poster image",
+  "/^\\/rpdb\\/([^/]+)\\/(backdrop|logo)\\/(tt\\d+)\\.(jpg|png)$/": "public: backdrop or logo image (tier 2+ RatingPosterDB), tests/rpdb.test.mjs",
 };
 
 // The scans take the source text as an argument so the test below can prove

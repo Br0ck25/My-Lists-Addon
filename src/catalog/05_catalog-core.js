@@ -1529,12 +1529,12 @@ async function rpdbMayFetch(env, ctx, key, hash) {
 
 // One request to RPDB. fallback=true makes RPDB itself answer with the ordinary
 // poster for a title it has no ratings for, so a miss is still a picture.
-async function rpdbFetchUpstream(env, ctx, key, hash, imdbId) {
-  const flightKey = hash + ":" + imdbId;
+async function rpdbFetchUpstream(env, ctx, key, hash, imdbId, art) { // art: a backdrop or logo (rpdbart), else the poster
+  const flightKey = hash + ":" + (art ? art.stored : imdbId);
   if (RPDB_IN_FLIGHT.has(flightKey)) return RPDB_IN_FLIGHT.get(flightKey);
   const p = (async () => {
     try {
-      const res = await fetchWithTimeout(`${RPDB_ORIGIN}/${key}/imdb/poster-default/${imdbId}.jpg?fallback=true`, {
+      const res = await fetchWithTimeout(`${RPDB_ORIGIN}/${key}/imdb/${art ? art.path : "poster-default/" + imdbId + ".jpg"}?fallback=true`, {
         headers: { "User-Agent": `my-lists-addon/${ADDON_VERSION}` },
       }, RPDB_FETCH_TIMEOUT_MS);
       if (res.status === 401 || res.status === 403 || res.status === 429 || res.status >= 500) {
@@ -1547,7 +1547,7 @@ async function rpdbFetchUpstream(env, ctx, key, hash, imdbId) {
       if (!res.ok || !contentType.startsWith("image/")) return null;
       const bytes = await res.arrayBuffer();
       if (!bytes.byteLength || bytes.byteLength > RPDB_MAX_BYTES) return null;
-      await rpdbWriteStored(env, hash, imdbId, bytes, contentType);
+      await rpdbWriteStored(env, hash, art ? art.stored : imdbId, bytes, contentType);
       return { bytes, contentType };
     } catch {
       return null;
