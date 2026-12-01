@@ -27,14 +27,14 @@
 // pasted file is live (docs/RELEASES.md). build.py fills in both; nobody
 // raises a number by hand. The date is the day the code last changed (see
 // build_date in build.py).
-const WORKER_BUILD_DATE = "2026-11-30";
+const WORKER_BUILD_DATE = "2026-12-01";
 
 // A fingerprint of the exact sources this file was built from. build.py fills
 // in the placeholder below with the first 10 characters of the SHA-256 of
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "41ed93265d";
+const WORKER_BUILD = "3ec1ed8019";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -130895,6 +130895,7 @@ async function handleNuvioTvProgress(request, env, ctx) {
   if (await consumeRateLimit(env, ctx, "tvprogress", username, 120, 60)) return json({ ok: false, error: "Too many requests." }, 429, corsHeaders());
 
   if (body.action === "get") return tvContinueWatching(env, username);
+  if (body.action === "removeAiring") return tvRemoveAiring(env, username, String(body.imdbId || "").trim());
 
   const imdbId = String(body.imdbId || "").trim();
   const isSeries = String(body.type || "").toLowerCase() === "series";
@@ -130953,12 +130954,51 @@ async function tvContinueWatching(env, username) {
   }));
   // Airing Next: the next episode of shows the account follows, soonest first.
   const airingSrc = [blob, kvBlob].find((b) => b && Array.isArray(b.airingNext) && b.airingNext.length);
-  const airing = (airingSrc ? airingSrc.airingNext : []).filter((it) => it && (it.showId || it.id) && it.airDate).map((it) => ({
+  // A show taken off Airing Next (here or on the website) stays off until a newer episode is watched, even if an older copy of the list still holds it.
+  const removalRecord = { removedAiringNext: (blob && blob.removedAiringNext) || (kvBlob && kvBlob.removedAiringNext) || {}, watchHistory: (blob && blob.watchHistory) || (kvBlob && kvBlob.watchHistory) || [] };
+  const airing = (airingSrc ? airingSrc.airingNext : []).filter((it) => it && (it.showId || it.id) && it.airDate && !airingNextRemovalStands(removalRecord, String(it.showId || it.id))).map((it) => ({
     id: String(it.showId || it.id), name: String(it.showTitle || it.name || ""), poster: String(it.showPoster || it.poster || ""), still: String(it.poster || ""),
     season: Number(it.seasonNum) || 0, episode: Number(it.episodeNum) || 0, airDate: String(it.airDate).slice(0, 10),
     premiere: Boolean(it.isSeasonPremiere), finale: Boolean(it.isSeasonFinale),
   })).sort((a, b) => a.airDate.localeCompare(b.airDate)).slice(0, 30);
   return json({ ok: true, items, airing, username }, 200, { ...corsHeaders(), "Cache-Control": "no-store" });
+}
+
+// Takes a show off the account's Airing Next, as the "x" on the website does: the show is marked removed at the episode watched so far (watching a
+// newer one brings it back) and dropped from the saved list, so the website and every TV stop showing it.
+async function tvRemoveAiring(env, username, showId) {
+  if (!/^tt\d+$/.test(showId)) return json({ ok: false, error: "Missing or invalid show." }, 400, corsHeaders());
+  const direct = await directPlayLoad(env, username);
+  if (!direct) await ensureTrackingMigrated(env, username);
+  const syncKey = `creatorsynctracking:${username}`;
+  let blob = direct ? direct.blob : null;
+  if (!blob && env.DB) { try { blob = await readCreatorTrackingD1(env, username); } catch {} }
+  let kv = null;
+  try { const raw = await env.CONFIGS.get(syncKey); if (raw) kv = JSON.parse(raw); } catch {}
+  if (!blob) blob = kv;
+  if (!blob || typeof blob !== "object") return json({ ok: true }, 200, corsHeaders());   // nothing recorded, so nothing to take off
+  const list = Array.isArray(blob.airingNext) ? blob.airingNext : [];
+  const entry = list.find((it) => it && String(it.showId || it.id) === showId);
+  // A show can be listed under its IMDb id and a tmdb: one; mark both, or the other brings it back.
+  const ids = [showId];
+  if (entry && entry.canonicalTmdbId) ids.push(`tmdb:${entry.canonicalTmdbId}`);
+  const at = latestWatchedEpisodeInHistory(Array.isArray(blob.watchHistory) ? blob.watchHistory : [], showId) || { seasonNum: 0, episodeNum: 0 };
+  const marks = blob.removedAiringNext && typeof blob.removedAiringNext === "object" ? { ...blob.removedAiringNext } : {};
+  for (const id of ids) marks[id] = { seasonNum: at.seasonNum, episodeNum: at.episodeNum };
+  const keep = (l) => (Array.isArray(l) ? l : []).filter((it) => it && !ids.includes(String(it.showId || it.id)));
+  blob.removedAiringNext = marks;
+  blob.airingNext = keep(blob.airingNext);
+  blob.updatedAt = Date.now();
+  if (direct) {
+    const settings = await readTrackingSettings(env, direct.accountId);
+    await writeTrackingSettings(env, direct.accountId, settings.all, trackingRecordRest(blob));
+    // The older copy in KV is what an account falls back to when this one has no list: take the show off it too.
+    if (kv) { kv.removedAiringNext = marks; kv.airingNext = keep(kv.airingNext); await env.CONFIGS.put(syncKey, JSON.stringify(kv)); }
+  } else {
+    await env.CONFIGS.put(syncKey, JSON.stringify(blob));
+    if (env.DB) { try { await saveCreatorTrackingD1(env, username, blob, true); } catch {} }
+  }
+  return json({ ok: true }, 200, corsHeaders());
 }
 // My Lists TV: the TV's Library is the account's Watchlist.
 //
