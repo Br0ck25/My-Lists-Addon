@@ -102,3 +102,44 @@ function folderDragHandleHtml() {
   }
   return '<span class="drag-handle-list collection-folder-drag-handle" title="Drag to reorder" data-act="appActNothing" data-act-stop><svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden="true" style="pointer-events:none; display:block;"><circle cx="2" cy="2" r="1.5"/><circle cx="2" cy="8" r="1.5"/><circle cx="2" cy="14" r="1.5"/><circle cx="8" cy="2" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="8" cy="14" r="1.5"/></svg></span>';
 }
+
+// Drag to reorder the lists inside a folder ("View Lists"). The lists go to Nuvio in the order the folder holds them,
+// so the order shown is the order stored. order: the lists' positions before the drag, in the order the page now
+// shows them. Anything that is not exactly a reshuffle of the folder's own lists is ignored.
+function applyCollectionListDrag(folderId, order) {
+  const collections = loadCustomCollections();
+  const col = collections.find(function (f) { return f && f.id === folderId; });
+  if (!col || !Array.isArray(col.lists) || !Array.isArray(order) || order.length !== col.lists.length) return false;
+  const seen = {};
+  for (let i = 0; i < order.length; i++) {
+    if (!(order[i] >= 0 && order[i] < col.lists.length) || seen[order[i]]) return false;
+    seen[order[i]] = true;
+  }
+  if (order.every(function (from, to) { return from === to; })) return false;
+  col.lists = order.map(function (from) { return col.lists[from]; });
+  saveCustomCollections(collections);
+  renderCustomCollections();
+  return true;
+}
+
+function collectionListDragOrderFromPage(listsBox) {
+  return Array.prototype.filter.call(listsBox.children, function (card) { return card.hasAttribute('data-collection-list-index'); })
+    .map(function (card) { return Number(card.getAttribute('data-collection-list-index')); });
+}
+
+// Each folder's list of lists is drawn afresh with the page, so it is bound after every draw.
+function bindCollectionListDrag(box) {
+  if (!box || typeof createSortableList !== 'function') return;
+  box.querySelectorAll('[data-collection-folder-lists]').forEach(function (listsBox) {
+    createSortableList(listsBox, {
+      itemSelector: '.list-card[data-collection-list-index]',
+      handleSelector: '.collection-list-drag-handle',
+      dragClass: 'dragging',
+      onReorder: function () { applyCollectionListDrag(listsBox.getAttribute('data-collection-folder-lists'), collectionListDragOrderFromPage(listsBox)); }
+    });
+  });
+}
+
+function listDragHandleHtml() {
+  return '<span class="drag-handle-list collection-list-drag-handle" title="Drag to reorder" data-act="appActNothing" data-act-stop><svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden="true" style="pointer-events:none; display:block;"><circle cx="2" cy="2" r="1.5"/><circle cx="2" cy="8" r="1.5"/><circle cx="2" cy="14" r="1.5"/><circle cx="8" cy="2" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="8" cy="14" r="1.5"/></svg></span>';
+}

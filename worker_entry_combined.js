@@ -34,7 +34,7 @@ const WORKER_BUILD_DATE = "2026-12-01";
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "3ec1ed8019";
+const WORKER_BUILD = "64b73426b4";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -42717,6 +42717,13 @@ function createSortableList(container, options = {}) {
   let holdTimer = null;
   let startX = 0;
   let startY = 0;
+  // Where in the row the pointer took hold of it, and how far the row has been
+  // slid from its slot to follow the pointer (see followPointer).
+  let grabDX = 0;
+  let grabDY = 0;
+  let slide = { x: 0, y: 0 };
+  let framePending = null;
+  let dragPrevStyle = null;
 
   function cancelHold() {
     if (holdTimer) {
@@ -42740,68 +42747,37 @@ function createSortableList(container, options = {}) {
     return out;
   }
 
-  function nextItemSibling(el) {
-    let n = el.nextElementSibling;
-    while (n && !n.matches(itemSelector)) n = n.nextElementSibling;
-    return n;
-  }
-
-  // Moves the row only when its place actually changes.
-  //
-  // It used to re-insert the row on every call whether or not it had moved --
-  // several times a second from dragover, and every frame from auto-scroll.
-  // A re-insert is a real DOM mutation even when the row lands where it was:
-  // it throws away the page's layout, so the getBoundingClientRect reads on
-  // the next call re-laid-out the entire page, and it hands the moved row to
-  // the page-wide MutationObserver that badges posters (initWatchHistory),
-  // which re-badged every poster in it. On a Live Preview with poster
-  // shelves that was the whole frame budget and more, on every frame --
-  // what "the page freezes when I drag" was on a phone.
+  // Moves the row only when its place actually changes: a re-insert is a real DOM mutation even when the row lands
+  // where it was, and on a Live Preview full of posters that froze the page on a phone (placement:
+  // 16_client-sortable-motion.js).
   function moveItem(y, x) {
     if (!activeItem) return;
     const targetParent = activeItem.parentNode || container;
     const items = siblingItems(targetParent);
-    if (axis === 'xy' && typeof x === 'number') {
-      let targetCard = null;
-      for (const child of items) {
-        const box = child.getBoundingClientRect();
-        if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) {
-          targetCard = child;
-          break;
-        }
-      }
-      if (targetCard) {
-        const box = targetCard.getBoundingClientRect();
-        const isAfter = (y > box.top + box.height / 2) || (y >= box.top && x > box.left + box.width / 2);
-        if (isAfter) {
-          if (targetCard.nextElementSibling !== activeItem) targetParent.insertBefore(activeItem, targetCard.nextSibling);
-        } else if (activeItem.nextElementSibling !== targetCard) {
-          targetParent.insertBefore(activeItem, targetCard);
-        }
-        return;
-      }
-    }
-    let afterEl = null;
-    let closest = -Infinity;
-    for (const child of items) {
-      const box = child.getBoundingClientRect();
-      const offset = y - box.top - box.height / 2;
-      if (offset < 0 && offset > closest) {
-        closest = offset;
-        afterEl = child;
-      }
-    }
+    if (axis === 'xy' && typeof x === 'number') sortablePlaceInGrid(targetParent, activeItem, items, x, y, itemSelector);
+    else sortablePlaceInColumn(targetParent, activeItem, items, y, itemSelector);
+  }
 
-    if (afterEl == null) {
-      // Belongs after every other row -- already there if the last one comes
-      // before it.
-      const last = items[items.length - 1];
-      if (last && !(last.compareDocumentPosition(activeItem) & Node.DOCUMENT_POSITION_FOLLOWING)) {
-        targetParent.appendChild(activeItem);
-      }
-    } else if (nextItemSibling(activeItem) !== afterEl) {
-      targetParent.insertBefore(activeItem, afterEl);
-    }
+  function followPointer() {
+    if (!activeItem || !isDragging) return;
+    slide = sortableSlideTo(activeItem, slide, { x: grabDX, y: grabDY }, { x: lastClientX, y: lastClientY }, axis);
+  }
+
+  // At most one placement per frame, however fast the pointer reports.
+  function queueFrame() {
+    if (framePending != null || !activeItem) return;
+    if (typeof requestAnimationFrame !== 'function') { moveItem(lastClientY, lastClientX); followPointer(); return; }
+    framePending = requestAnimationFrame(() => {
+      framePending = null;
+      if (!activeItem || !isDragging) return;
+      moveItem(lastClientY, lastClientX);
+      followPointer();
+    });
+  }
+
+  // Nothing under a finger that is dragging a row may scroll the page.
+  function blockTouchScroll(e) {
+    if (isDragging && e.cancelable) e.preventDefault();
   }
 
   // --- auto-scroll while dragging ------------------------------------------
@@ -42889,7 +42865,7 @@ function createSortableList(container, options = {}) {
       // page would scroll underneath a row that never moves -- but only if
       // it did scroll: at the top or bottom of the page there is nothing new
       // to place it against.
-      if (scrollPos() !== before) moveItem(lastClientY, lastClientX);
+      if (scrollPos() !== before) { moveItem(lastClientY, lastClientX); followPointer(); }
     }
     queueAutoScroll();
   }
@@ -42910,6 +42886,14 @@ function createSortableList(container, options = {}) {
     activeItem = item;
     activeItem.classList.add(dragClass);
     document.body.style.userSelect = 'none';
+    const lifted = sortableLift(item, startX, startY);
+    dragPrevStyle = lifted.prev;
+    grabDX = lifted.grab.x;
+    grabDY = lifted.grab.y;
+    slide = { x: 0, y: 0 };
+    lastClientX = startX;
+    lastClientY = startY;
+    document.addEventListener('touchmove', blockTouchScroll, { passive: false });
     beginDragSession();
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
       try { navigator.vibrate(30); } catch (err) {}
@@ -42919,8 +42903,12 @@ function createSortableList(container, options = {}) {
   function stopDragging() {
     cancelHold();
     endDragSession();
+    if (framePending != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(framePending);
+    framePending = null;
+    document.removeEventListener('touchmove', blockTouchScroll);
     if (isDragging && activeItem) {
-      activeItem.classList.remove(dragClass);
+      sortableLetGo(activeItem, dragPrevStyle, dragClass);
+      dragPrevStyle = null;
       onReorder();
     }
     isDragging = false;
@@ -43002,7 +42990,7 @@ function createSortableList(container, options = {}) {
       if (ev.cancelable) ev.preventDefault();
       lastClientX = ev.clientX;
       lastClientY = ev.clientY;
-      moveItem(ev.clientY, ev.clientX);
+      queueFrame();
       queueAutoScroll();
     };
 
@@ -43287,7 +43275,7 @@ function closeModal() {
     settle(false);
   }
   if (_modalReturnFocus && typeof _modalReturnFocus.focus === 'function') {
-    try { _modalReturnFocus.focus(); } catch (e) {}
+    try { _modalReturnFocus.focus({ preventScroll: true }); } catch (e) {}
   }
   _modalReturnFocus = null;
 }
@@ -45416,6 +45404,125 @@ function rememberForgottenKey(name) {
     localStorage.setItem('myListAddon:sessionFor', n);
   } catch (e) {}
 }
+// The movement half of createSortableList (16_client-row-core.js): where a dragged row goes, how the rows it displaces
+// slide aside, and how the row follows the pointer. None of it holds state; the drag keeps that.
+const SORTABLE_FLIP_MAX_ROWS = 150; // beyond this, measuring every row on every step costs more than the animation is worth
+const SORTABLE_FLIP_MS = 160;
+
+function sortableNextItem(el, itemSelector) {
+  let n = el.nextElementSibling;
+  while (n && !n.matches(itemSelector)) n = n.nextElementSibling;
+  return n;
+}
+
+// Runs a DOM move so that what it displaces slides to its new place instead of jumping (FLIP). Animations still
+// running are cancelled after the "before" measurement, which includes where they had got to, so a row pushed twice
+// in quick succession carries on from where it is on screen rather than snapping back first.
+function sortableMoveRows(items, move) {
+  const before = items.length > SORTABLE_FLIP_MAX_ROWS ? null : items.map(function (el) { return el.getBoundingClientRect(); });
+  if (before) items.forEach(function (el) { if (typeof el.getAnimations === 'function') el.getAnimations().forEach(function (a) { a.cancel(); }); });
+  move();
+  if (!before) return;
+  for (let i = 0; i < items.length; i++) {
+    if (typeof items[i].animate !== 'function') return;
+    const after = items[i].getBoundingClientRect();
+    sortableGlide(items[i], before[i].left - after.left, before[i].top - after.top);
+  }
+}
+
+// Slides a row from an offset back to where it is. "translate" is used rather than "transform": the .dragging rule
+// scales the row (with !important for poster cards), and the two compose.
+function sortableGlide(el, dx, dy) {
+  if (!dx && !dy) return;
+  if (typeof el.animate !== 'function') return;
+  el.animate([{ translate: dx + 'px ' + dy + 'px' }, { translate: '0px 0px' }], { duration: SORTABLE_FLIP_MS, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+}
+
+// A grid is placed by what the pointer is OVER. The row-by-row placement below only makes sense for a single column;
+// used on a grid it threw the card to the start of a row whenever the pointer was over its own slot or a gap, which
+// is what made grids so hard to drop where you meant.
+function sortablePlaceInGrid(parent, active, items, x, y, itemSelector) {
+  let target = null;
+  for (const child of items) {
+    const box = child.getBoundingClientRect();
+    if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) { target = child; break; }
+  }
+  if (target) {
+    // Entering a card takes its place: after it when the dragged card is currently before it, ahead of it when after.
+    // Once swapped, the pointer is over the dragged card's own new slot, so it stays put.
+    if (target.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING) {
+      if (target.previousElementSibling !== active && sortableNextItem(active, itemSelector) !== target) {
+        sortableMoveRows(items, function () { parent.insertBefore(active, target); });
+      }
+    } else if (target.nextElementSibling !== active) {
+      sortableMoveRows(items, function () { parent.insertBefore(active, target.nextSibling); });
+    }
+    return;
+  }
+  // Over nothing: past either end of the grid is the start or the end, anywhere else (a gap, its own slot) no change.
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (!first || !last) return;
+  if (y < first.getBoundingClientRect().top && sortableNextItem(active, itemSelector) !== first && active.previousElementSibling) {
+    sortableMoveRows(items, function () { parent.insertBefore(active, first); });
+  } else if (y > last.getBoundingClientRect().bottom && !(last.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+    sortableMoveRows(items, function () { parent.appendChild(active); });
+  }
+}
+
+// A single column: the row goes ahead of the first row whose middle is below the pointer.
+function sortablePlaceInColumn(parent, active, items, y, itemSelector) {
+  let afterEl = null;
+  let closest = -Infinity;
+  for (const child of items) {
+    const box = child.getBoundingClientRect();
+    const offset = y - box.top - box.height / 2;
+    if (offset < 0 && offset > closest) { closest = offset; afterEl = child; }
+  }
+  if (afterEl == null) {
+    // After every other row -- already there if the last one comes before it.
+    const last = items[items.length - 1];
+    if (last && !(last.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+      sortableMoveRows(items, function () { parent.appendChild(active); });
+    }
+  } else if (sortableNextItem(active, itemSelector) !== afterEl) {
+    sortableMoveRows(items, function () { parent.insertBefore(active, afterEl); });
+  }
+}
+
+// The dragged row follows the pointer instead of only hopping between slots. slide is how far it is already slid from
+// its slot; the new slide that puts the point it was grabbed by under the pointer is returned.
+function sortableSlideTo(active, slide, grab, pointer, axis) {
+  const r = active.getBoundingClientRect();
+  const next = {
+    x: axis === 'y' ? 0 : pointer.x - grab.x - (r.left - slide.x),
+    y: pointer.y - grab.y - (r.top - slide.y)
+  };
+  active.style.translate = next.x + 'px ' + next.y + 'px';
+  return next;
+}
+
+// Takes hold of a row: where in it the pointer is holding it, and what it takes to lift it over its neighbours. The
+// styles it had are returned so sortableLetGo can put them back.
+function sortableLift(item, pointerX, pointerY) {
+  const box = item.getBoundingClientRect();
+  const prev = { position: item.style.position, zIndex: item.style.zIndex, willChange: item.style.willChange, pointerEvents: item.style.pointerEvents };
+  if (getComputedStyle(item).position === 'static') item.style.position = 'relative';
+  item.style.zIndex = '50';
+  item.style.willChange = 'translate';
+  item.style.pointerEvents = 'none';
+  return { prev: prev, grab: { x: Math.min(Math.max(pointerX - box.left, 0), box.width), y: Math.min(Math.max(pointerY - box.top, 0), box.height) } };
+}
+
+// Lets go of it: from where it is shown, back into its slot.
+function sortableLetGo(item, prev, dragClass) {
+  const shown = item.getBoundingClientRect();
+  item.style.translate = '';
+  Object.assign(item.style, prev);
+  item.classList.remove(dragClass);
+  const slot = item.getBoundingClientRect();
+  sortableGlide(item, shown.left - slot.left, shown.top - slot.top);
+}
 // Folder order inside a collection. Folders go to Nuvio in the order they are stored, so moving one is a swap with its
 // neighbour in the same collection.
 //
@@ -45520,6 +45627,47 @@ function folderDragHandleHtml() {
   }
   return '<span class="drag-handle-list collection-folder-drag-handle" title="Drag to reorder" data-act="appActNothing" data-act-stop><svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden="true" style="pointer-events:none; display:block;"><circle cx="2" cy="2" r="1.5"/><circle cx="2" cy="8" r="1.5"/><circle cx="2" cy="14" r="1.5"/><circle cx="8" cy="2" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="8" cy="14" r="1.5"/></svg></span>';
 }
+
+// Drag to reorder the lists inside a folder ("View Lists"). The lists go to Nuvio in the order the folder holds them,
+// so the order shown is the order stored. order: the lists' positions before the drag, in the order the page now
+// shows them. Anything that is not exactly a reshuffle of the folder's own lists is ignored.
+function applyCollectionListDrag(folderId, order) {
+  const collections = loadCustomCollections();
+  const col = collections.find(function (f) { return f && f.id === folderId; });
+  if (!col || !Array.isArray(col.lists) || !Array.isArray(order) || order.length !== col.lists.length) return false;
+  const seen = {};
+  for (let i = 0; i < order.length; i++) {
+    if (!(order[i] >= 0 && order[i] < col.lists.length) || seen[order[i]]) return false;
+    seen[order[i]] = true;
+  }
+  if (order.every(function (from, to) { return from === to; })) return false;
+  col.lists = order.map(function (from) { return col.lists[from]; });
+  saveCustomCollections(collections);
+  renderCustomCollections();
+  return true;
+}
+
+function collectionListDragOrderFromPage(listsBox) {
+  return Array.prototype.filter.call(listsBox.children, function (card) { return card.hasAttribute('data-collection-list-index'); })
+    .map(function (card) { return Number(card.getAttribute('data-collection-list-index')); });
+}
+
+// Each folder's list of lists is drawn afresh with the page, so it is bound after every draw.
+function bindCollectionListDrag(box) {
+  if (!box || typeof createSortableList !== 'function') return;
+  box.querySelectorAll('[data-collection-folder-lists]').forEach(function (listsBox) {
+    createSortableList(listsBox, {
+      itemSelector: '.list-card[data-collection-list-index]',
+      handleSelector: '.collection-list-drag-handle',
+      dragClass: 'dragging',
+      onReorder: function () { applyCollectionListDrag(listsBox.getAttribute('data-collection-folder-lists'), collectionListDragOrderFromPage(listsBox)); }
+    });
+  });
+}
+
+function listDragHandleHtml() {
+  return '<span class="drag-handle-list collection-list-drag-handle" title="Drag to reorder" data-act="appActNothing" data-act-stop><svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden="true" style="pointer-events:none; display:block;"><circle cx="2" cy="2" r="1.5"/><circle cx="2" cy="8" r="1.5"/><circle cx="2" cy="14" r="1.5"/><circle cx="8" cy="2" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="8" cy="14" r="1.5"/></svg></span>';
+}
 // The account's own lists for the collection folder picker. Signed in, a custom list lives on the account
 // (lastCreatorListsData), not in this browser's local copy, so reading only the local lists left a mixed list made
 // there out of "Add lists into this folder". A list already picked up from the local copy is not listed twice.
@@ -45534,6 +45682,58 @@ function collectionPickerCreatorLists(addToList) {
     const url = 'customlist:v1:' + JSON.stringify({ listId: l.slug, creatorSlug: l.slug, creatorOwner: owner, type: l.type || 'movie', items: l.items || [] });
     addToList('Your Custom Lists', l.name, url, l.type || 'movie');
   });
+}
+
+// A list in a folder is read from the server each time Nuvio opens it, and the server can only read the CURRENT copy of
+// a list it can name: the account's list by its slug (creatorSlug) or this browser's by localSlug. A list picked from
+// the local copy used to go into the folder as just its items at that moment, with no name for the list, so adding or
+// removing titles afterwards never reached the folder. These are the fields that give it one.
+function collectionListIdentityFields(slug) {
+  const out = { localSlug: slug };
+  const onAccount = typeof lastCreatorListsData !== 'undefined' && Array.isArray(lastCreatorListsData) &&
+    lastCreatorListsData.some(function (l) { return l && l.slug === slug; });
+  if (onAccount && typeof activeCreator !== 'undefined' && activeCreator && activeCreator.creatorName) {
+    out.creatorSlug = slug;
+    out.creatorOwner = activeCreator.creatorName;
+  }
+  return out;
+}
+
+// A folder's list stored before that, given its identity on the way to Nuvio. Only a list that is one of this
+// account's own is touched (matched by the id the picker stored, which is the list's slug); a copy of someone else's
+// list, an import or a chart is left exactly as it was. catalogId is fixed first, from the url as stored, because the
+// folder and the manifest address the list by it and it is otherwise derived from the very url being changed here.
+function collectionListWithIdentity(l) {
+  if (!l || typeof l.url !== 'string' || l.url.indexOf('customlist:v1:') !== 0) return l;
+  let payload = null;
+  try { payload = JSON.parse(l.url.slice('customlist:v1:'.length)); } catch (e) { return l; }
+  if (!payload || typeof payload !== 'object' || payload.creatorSlug || payload.localSlug || payload.liveToken) return l;
+  const slug = String(payload.listSlug || payload.slug || payload.listId || '');
+  if (!slug || COLLECTION_PICKER_SKIP_SLUGS.indexOf(slug) !== -1) return l;
+  const local = (typeof loadLocalCustomLists === 'function') ? loadLocalCustomLists() : {};
+  const identity = collectionListIdentityFields(slug);
+  if (!local[slug] && !identity.creatorSlug) return l;
+  return Object.assign({}, l, {
+    catalogId: l.catalogId || (typeof slugify === 'function' ? slugify(l.url) : ''),
+    url: 'customlist:v1:' + JSON.stringify(Object.assign({}, payload, identity))
+  });
+}
+
+// What the folder's poster strip is drawn from: the list as it is now, where this browser knows the list. Display
+// only -- the stored url, and with it the folder, is not touched.
+function collectionListPreviewUrl(l) {
+  if (!l || typeof l.url !== 'string' || l.url.indexOf('customlist:v1:') !== 0) return (l && l.url) || '';
+  let payload = null;
+  try { payload = JSON.parse(l.url.slice('customlist:v1:'.length)); } catch (e) { return l.url; }
+  const slug = payload && String(payload.creatorSlug || payload.localSlug || '');
+  if (!slug) return l.url;
+  const local = (typeof loadLocalCustomLists === 'function') ? loadLocalCustomLists() : {};
+  const account = (typeof lastCreatorListsData !== 'undefined' && Array.isArray(lastCreatorListsData)) ? lastCreatorListsData.find(function (x) { return x && x.slug === slug; }) : null;
+  const live = (account && Array.isArray(account.items)) ? account.items : (local[slug] && Array.isArray(local[slug].items) ? local[slug].items : null);
+  if (!live) return l.url;
+  const isSeries = function (it) { return !!it && (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || !!it.showId); };
+  const items = l.type === 'series' ? live.filter(isSeries) : (l.type === 'movie' ? live.filter(function (it) { return !isSeries(it); }) : live);
+  return 'customlist:v1:' + JSON.stringify(Object.assign({}, payload, { items: items }));
 }
 // The two catalog rows of a mixed list (one movie, one series) are named after the list alone; the row's type label
 // ("- Movies" / "- Series") already tells them apart. A name that still ends in "(Movies)" or "(Shows)" -- renamed that
@@ -49223,7 +49423,7 @@ function getAllWebsiteListsGrouped() {
       const slug = customSlugs[i];
       const cl = localCustom[slug];
       if (cl && cl.name) {
-        const url = 'customlist:v1:' + JSON.stringify({ listId: cl.listId || slug, type: cl.type || 'movie', items: cl.items || [] });
+        const url = 'customlist:v1:' + JSON.stringify(Object.assign({ listId: cl.listId || slug, type: cl.type || 'movie', items: cl.items || [] }, collectionListIdentityFields(slug)));
         addToList('Your Custom Lists', cl.name, url, cl.type || 'movie');
       }
     }
@@ -49572,13 +49772,13 @@ function renderCustomCollections() {
 
     let listsPreviewHtml = '';
     if (listCount > 0) {
-      listsPreviewHtml = '<div class="u-mt-10px u-pt-10px u-bdt-1px_solid_v_border"' + (isExpanded ? '' : ' style="display:none;"') + ' id="colFolderContent_' + escapeAttr(col.id) + '">' +
+      listsPreviewHtml = '<div class="u-mt-10px u-pt-10px u-bdt-1px_solid_v_border"' + (isExpanded ? '' : ' style="display:none;"') + ' id="colFolderContent_' + escapeAttr(col.id) + '" data-collection-folder-lists="' + escapeAttr(col.id) + '">' +
         '<div class="u-fs-v_font_size_xs u-fw-600 u-c-v_muted u-mb-8px u-tt-uppercase">Lists inside this folder:</div>' +
         col.lists.map(function (l, lidx) {
           const lType = l.type || 'movie';
           const listName = l.name || 'Unnamed List';
-          return '<div class="list-card u-mb-8px" data-url="' + escapeAttr(l.url || '') + '">' +
-            '<div class="list-card-header">' +
+          return '<div class="list-card u-mb-8px" data-url="' + escapeAttr(l.url || '') + '" data-collection-list-index="' + lidx + '">' +
+            '<div class="list-card-header">' + (col.lists.length > 1 ? listDragHandleHtml() : '') +
               '<div class="list-card-body">' +
                 '<div class="u-ai-center u-gap-8px" style="display:flex; flex-wrap:wrap;">' +
                   '<span class="list-card-title">' + escapeHtml(listName) + '</span>' +
@@ -49592,7 +49792,7 @@ function renderCustomCollections() {
                 '<button type="button" class="lc-btn btn-ghost u-p-4px_8px u-fs-v_font_size_xs" title="Remove from collection" aria-label="Remove ' + escapeAttr(listName) + '" data-act="removeListFromSavedCollection" data-act-args="' + appActArgs([col.id, lidx]) + '">&#x2715;</button>' +
               '</div>' +
             '</div>' +
-            '<div class="list-card-posters poster-preview-slot" data-name="' + escapeAttr(listName) + '" data-url="' + escapeAttr(l.url || '') + '" data-type="' + escapeAttr(lType) + '"></div>' +
+            '<div class="list-card-posters poster-preview-slot" data-name="' + escapeAttr(listName) + '" data-url="' + escapeAttr(collectionListPreviewUrl(l)) + '" data-type="' + escapeAttr(lType) + '"></div>' +
           '</div>';
         }).join('') +
       '</div>';
@@ -49629,7 +49829,7 @@ function renderCustomCollections() {
     '</div>';
     }).join('') + '</div></details>';
   }).join('');
-
+  bindCollectionListDrag(box);
   if (typeof populateSearchResultPosters === 'function') {
     setTimeout(populateSearchResultPosters, 0);
   }
@@ -50935,10 +51135,11 @@ async function checkNuvioHomeSettings(btn) {
 }
 // A mixed list has no catalog of its own in Nuvio, which only knows movie and series catalogs. The Catalogs page
 // already shows one as two rows, "(Movies)" and "(Shows)"; a collection sent to Nuvio gets the same two sources,
-// both reading the one list (the server filters the list by each source's type).
+// both reading the one list (the server filters the list by each source's type). Every list passes through
+// collectionListWithIdentity on the way, so a folder's lists are read live by the server (17_client-collection-picker-lists.js).
 function splitMixedCollectionLists(lists) {
   const out = [];
-  (lists || []).forEach(function (l) {
+  (lists || []).map(collectionListWithIdentity).forEach(function (l) {
     if (!l || l.type !== 'mixed') { out.push(l); return; }
     const base = stripMediaSuffix(l.name || '');
     out.push(Object.assign({}, l, { name: base + ' (Movies)', type: 'movie' }));
@@ -52745,6 +52946,29 @@ if (importDropzone) {
 
 
 
+// "+ Create New List" inside the picker. The title being added rides along to
+// the create dialog from here and only from here: it used to be read from
+// _selectListModalCurrentItem, which opening the picker sets and nothing
+// clears, so a list created later from the Lists tab came out holding
+// whichever title was last opened in the picker. openCreateListModal clears
+// the hand-over first, so this has to set it after.
+function openCreateListFromPicker() {
+  const pending = window._selectListModalCurrentItem || null;
+  closeSelectListModal();
+  if (typeof openCreateListModal === 'function') openCreateListModal();
+  window._createListPendingItem = pending;
+}
+window.openCreateListFromPicker = openCreateListFromPicker;
+
+// One row per list in Add / Remove from Lists. The catalog rows, this browser's saved lists and the account's lists are
+// three views of the same lists, and only the last two were checked against what was already there -- two catalog rows
+// for one list (an account that had synced the list down twice, a list added to the config again) put it in the picker
+// once per row. A row is skipped when its list, by slug or by name, is already in.
+function pickerAddList(lists, entry) {
+  const name = String(entry.name || '').trim().toLowerCase();
+  if (lists.some(function (c) { return (entry.slug && c.slug === entry.slug) || (name && String(c.name || '').trim().toLowerCase() === name); })) return;
+  lists.push(entry);
+}
 function guessNameFromUrl(u) {
   try {
     // Slug words a plain per-word title-case gets wrong -- known acronyms
@@ -57086,11 +57310,7 @@ function openSelectListModal(id, type, title, poster) {
         if (/^watchlist\\s*\\((movies|shows|series)\\)$/i.test(String(listName).trim())) {
           listName = 'Watchlist';
         }
-        customLists.push({
-          name: listName,
-          url: urlInput.value,
-          row: row
-        });
+        pickerAddList(customLists, { name: listName, slug: slug, url: urlInput.value, row: row });
       } catch(e) {}
     }
   });
@@ -57101,10 +57321,10 @@ function openSelectListModal(id, type, title, poster) {
       const l = localMap[slug];
       if (!l) return;
       if (l.type && l.type !== 'mixed' && l.type !== type) return;
-      const existing = customLists.find(c => c.url && (c.url.includes(slug) || (c.name && c.name.toLowerCase() === (l.name || '').toLowerCase())));
+      const existing = customLists.find(c => c.slug === slug || (c.url && (c.url.includes(slug) || (c.name && c.name.toLowerCase() === (l.name || '').toLowerCase()))));
       if (!existing) {
         customLists.push({
-          name: l.name || 'Custom List',
+          name: l.name || 'Custom List', slug: slug,
           url: 'customlist:v1:' + JSON.stringify({ listId: generateChannelId(), localSlug: slug, type: l.type || 'mixed', items: l.items || [], shuffle: false }),
           row: null
         });
@@ -57117,10 +57337,10 @@ function openSelectListModal(id, type, title, poster) {
       if (!l || !l.slug) return;
       if (l.slug === 'watch-history' || l.slug === 'continue-watching' || l.slug === 'airing-next') return;
       if (l.type && l.type !== 'mixed' && l.type !== type) return;
-      const existing = customLists.find(c => c.url && (c.url.includes(l.slug) || (c.name && c.name.toLowerCase() === (l.name || '').toLowerCase())));
+      const existing = customLists.find(c => c.slug === l.slug || (c.url && (c.url.includes(l.slug) || (c.name && c.name.toLowerCase() === (l.name || '').toLowerCase()))));
       if (!existing) {
         customLists.push({
-          name: l.name || 'Custom List',
+          name: l.name || 'Custom List', slug: l.slug,
           url: 'customlist:v1:' + JSON.stringify({ listId: generateChannelId(), creatorSlug: l.slug, creatorOwner: (typeof activeCreator !== 'undefined' && activeCreator) ? activeCreator.creatorName : undefined, type: l.type || 'mixed', items: l.items || [], shuffle: false, visibility: l.visibility || 'private' }),
           row: null
         });
@@ -57332,7 +57552,7 @@ function openSelectListModal(id, type, title, poster) {
 
   if (html) {
     html += '<div class="u-mt-16px u-pt-12px u-bdt-1px_dashed_v_border u-ta-center">' +
-      '<button type="button" class="lc-btn secondary u-fs-v_font_size_base" style="width:100%;" data-act="closeSelectListModal" data-act-then="openCreateListModal">+ Create New List</button>' +
+      '<button type="button" class="lc-btn secondary u-fs-v_font_size_base" style="width:100%;" data-act="openCreateListFromPicker">+ Create New List</button>' +
     '</div>';
   }
 
@@ -57345,8 +57565,7 @@ function openSelectListModal(id, type, title, poster) {
       if (lnk) {
         lnk.onclick = function(e) {
           e.preventDefault();
-          closeSelectListModal();
-          if (typeof openCreateListModal === 'function') openCreateListModal();
+          openCreateListFromPicker();
         };
       }
     }, 0);
@@ -72229,7 +72448,7 @@ function syncStaticModalFocus() {
   const opener = _staticModalOpener;
   _staticModalOpener = null;
   if (opener && typeof opener.focus === 'function') {
-    try { opener.focus(); } catch (e) {}
+    try { opener.focus({ preventScroll: true }); } catch (e) {}
   }
 }
 
@@ -82980,7 +83199,7 @@ function closeCreateListModal() {
 window.closeCreateListModal = closeCreateListModal;
 
 function openCreateListModal(presetDestination) {
-  if (!requireSignedInFor('create custom lists')) return; // docs/DECISIONS.md D-8
+  if (!requireSignedInFor('create custom lists')) return; window._createListPendingItem = null; // D-8; only openCreateListFromPicker hands a title over
   const destEl = document.getElementById('createListModalDestination');
   if (destEl) {
     const traktToken = (typeof traktAccessToken !== 'undefined' && traktAccessToken) || readProviderSecret('myListAddon:traktAccessToken') || '';
@@ -83050,7 +83269,7 @@ async function submitCreateListModal() {
   const typeEl = document.getElementById('createListModalType');
   const type = typeEl ? typeEl.value : 'movie';
   
-  const currentPendingItem = window._selectListModalCurrentItem;
+  const currentPendingItem = window._createListPendingItem;
   let initialItems = [];
   
   const btn = document.getElementById('createListModalBtn');
@@ -83257,7 +83476,7 @@ async function submitCreateListModal() {
 
     if (currentPendingItem && currentPendingItem.title) {
       showAddedToast('Created list "' + name + '" and added "' + currentPendingItem.title + '".');
-      window._selectListModalCurrentItem = null;
+      window._selectListModalCurrentItem = window._createListPendingItem = null;
     } else {
       showAddedToast('Created list "' + name + '" on ' + (dest === 'custom' ? 'Custom Lists' : dest.toUpperCase()) + '.');
       switchTab('lists');

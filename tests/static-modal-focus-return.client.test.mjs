@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 import { loadClient, fireListeners } from "./client-harness.mjs";
 
 function opener() {
-  return { focused: 0, focus() { this.focused++; } };
+  return { focused: 0, lastOptions: null, focus(o) { this.focused++; this.lastOptions = o || null; } };
 }
 
 describe("UI-06: static dialogs give focus back", () => {
@@ -47,5 +47,23 @@ describe("UI-06: static dialogs give focus back", () => {
     fireListeners(client, { type: "focusin", target: btn });
     client.call("syncStaticModalFocus");
     assert.equal(btn.focused, 0);
+  });
+
+  // Giving focus back must not move the page. focus() scrolls its target into
+  // view, and the remembered control is often a tab button at the top of the
+  // page: closing Add / Remove from Lists after tapping + on a poster halfway
+  // down threw the person back to the top. The scroll position is restored by
+  // lockBackgroundScroll; this must not undo it.
+  it("returns focus without scrolling the page", () => {
+    const client = loadClient();
+    const btn = opener();
+    fireListeners(client, { type: "focusin", target: btn });
+    const modal = client.document.getElementById("selectListModal");
+    modal.style.display = "flex";
+    client.call("syncStaticModalFocus");
+    modal.style.display = "none";
+    client.call("syncStaticModalFocus");
+    assert.equal(btn.focused, 1);
+    assert.equal(btn.lastOptions && btn.lastOptions.preventScroll, true);
   });
 });

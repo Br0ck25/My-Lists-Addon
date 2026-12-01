@@ -6098,7 +6098,7 @@ function closeCreateListModal() {
 window.closeCreateListModal = closeCreateListModal;
 
 function openCreateListModal(presetDestination) {
-  if (!requireSignedInFor('create custom lists')) return; // docs/DECISIONS.md D-8
+  if (!requireSignedInFor('create custom lists')) return; window._createListPendingItem = null; // D-8; only openCreateListFromPicker hands a title over
   const destEl = document.getElementById('createListModalDestination');
   if (destEl) {
     const traktToken = (typeof traktAccessToken !== 'undefined' && traktAccessToken) || readProviderSecret('myListAddon:traktAccessToken') || '';
@@ -6168,7 +6168,7 @@ async function submitCreateListModal() {
   const typeEl = document.getElementById('createListModalType');
   const type = typeEl ? typeEl.value : 'movie';
   
-  const currentPendingItem = window._selectListModalCurrentItem;
+  const currentPendingItem = window._createListPendingItem;
   let initialItems = [];
   
   const btn = document.getElementById('createListModalBtn');
@@ -6375,7 +6375,7 @@ async function submitCreateListModal() {
 
     if (currentPendingItem && currentPendingItem.title) {
       showAddedToast('Created list "' + name + '" and added "' + currentPendingItem.title + '".');
-      window._selectListModalCurrentItem = null;
+      window._selectListModalCurrentItem = window._createListPendingItem = null;
     } else {
       showAddedToast('Created list "' + name + '" on ' + (dest === 'custom' ? 'Custom Lists' : dest.toUpperCase()) + '.');
       switchTab('lists');

@@ -1783,6 +1783,13 @@ function createSortableList(container, options = {}) {
   let holdTimer = null;
   let startX = 0;
   let startY = 0;
+  // Where in the row the pointer took hold of it, and how far the row has been
+  // slid from its slot to follow the pointer (see followPointer).
+  let grabDX = 0;
+  let grabDY = 0;
+  let slide = { x: 0, y: 0 };
+  let framePending = null;
+  let dragPrevStyle = null;
 
   function cancelHold() {
     if (holdTimer) {
@@ -1806,68 +1813,37 @@ function createSortableList(container, options = {}) {
     return out;
   }
 
-  function nextItemSibling(el) {
-    let n = el.nextElementSibling;
-    while (n && !n.matches(itemSelector)) n = n.nextElementSibling;
-    return n;
-  }
-
-  // Moves the row only when its place actually changes.
-  //
-  // It used to re-insert the row on every call whether or not it had moved --
-  // several times a second from dragover, and every frame from auto-scroll.
-  // A re-insert is a real DOM mutation even when the row lands where it was:
-  // it throws away the page's layout, so the getBoundingClientRect reads on
-  // the next call re-laid-out the entire page, and it hands the moved row to
-  // the page-wide MutationObserver that badges posters (initWatchHistory),
-  // which re-badged every poster in it. On a Live Preview with poster
-  // shelves that was the whole frame budget and more, on every frame --
-  // what "the page freezes when I drag" was on a phone.
+  // Moves the row only when its place actually changes: a re-insert is a real DOM mutation even when the row lands
+  // where it was, and on a Live Preview full of posters that froze the page on a phone (placement:
+  // 16_client-sortable-motion.js).
   function moveItem(y, x) {
     if (!activeItem) return;
     const targetParent = activeItem.parentNode || container;
     const items = siblingItems(targetParent);
-    if (axis === 'xy' && typeof x === 'number') {
-      let targetCard = null;
-      for (const child of items) {
-        const box = child.getBoundingClientRect();
-        if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) {
-          targetCard = child;
-          break;
-        }
-      }
-      if (targetCard) {
-        const box = targetCard.getBoundingClientRect();
-        const isAfter = (y > box.top + box.height / 2) || (y >= box.top && x > box.left + box.width / 2);
-        if (isAfter) {
-          if (targetCard.nextElementSibling !== activeItem) targetParent.insertBefore(activeItem, targetCard.nextSibling);
-        } else if (activeItem.nextElementSibling !== targetCard) {
-          targetParent.insertBefore(activeItem, targetCard);
-        }
-        return;
-      }
-    }
-    let afterEl = null;
-    let closest = -Infinity;
-    for (const child of items) {
-      const box = child.getBoundingClientRect();
-      const offset = y - box.top - box.height / 2;
-      if (offset < 0 && offset > closest) {
-        closest = offset;
-        afterEl = child;
-      }
-    }
+    if (axis === 'xy' && typeof x === 'number') sortablePlaceInGrid(targetParent, activeItem, items, x, y, itemSelector);
+    else sortablePlaceInColumn(targetParent, activeItem, items, y, itemSelector);
+  }
 
-    if (afterEl == null) {
-      // Belongs after every other row -- already there if the last one comes
-      // before it.
-      const last = items[items.length - 1];
-      if (last && !(last.compareDocumentPosition(activeItem) & Node.DOCUMENT_POSITION_FOLLOWING)) {
-        targetParent.appendChild(activeItem);
-      }
-    } else if (nextItemSibling(activeItem) !== afterEl) {
-      targetParent.insertBefore(activeItem, afterEl);
-    }
+  function followPointer() {
+    if (!activeItem || !isDragging) return;
+    slide = sortableSlideTo(activeItem, slide, { x: grabDX, y: grabDY }, { x: lastClientX, y: lastClientY }, axis);
+  }
+
+  // At most one placement per frame, however fast the pointer reports.
+  function queueFrame() {
+    if (framePending != null || !activeItem) return;
+    if (typeof requestAnimationFrame !== 'function') { moveItem(lastClientY, lastClientX); followPointer(); return; }
+    framePending = requestAnimationFrame(() => {
+      framePending = null;
+      if (!activeItem || !isDragging) return;
+      moveItem(lastClientY, lastClientX);
+      followPointer();
+    });
+  }
+
+  // Nothing under a finger that is dragging a row may scroll the page.
+  function blockTouchScroll(e) {
+    if (isDragging && e.cancelable) e.preventDefault();
   }
 
   // --- auto-scroll while dragging ------------------------------------------
@@ -1955,7 +1931,7 @@ function createSortableList(container, options = {}) {
       // page would scroll underneath a row that never moves -- but only if
       // it did scroll: at the top or bottom of the page there is nothing new
       // to place it against.
-      if (scrollPos() !== before) moveItem(lastClientY, lastClientX);
+      if (scrollPos() !== before) { moveItem(lastClientY, lastClientX); followPointer(); }
     }
     queueAutoScroll();
   }
@@ -1976,6 +1952,14 @@ function createSortableList(container, options = {}) {
     activeItem = item;
     activeItem.classList.add(dragClass);
     document.body.style.userSelect = 'none';
+    const lifted = sortableLift(item, startX, startY);
+    dragPrevStyle = lifted.prev;
+    grabDX = lifted.grab.x;
+    grabDY = lifted.grab.y;
+    slide = { x: 0, y: 0 };
+    lastClientX = startX;
+    lastClientY = startY;
+    document.addEventListener('touchmove', blockTouchScroll, { passive: false });
     beginDragSession();
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
       try { navigator.vibrate(30); } catch (err) {}
@@ -1985,8 +1969,12 @@ function createSortableList(container, options = {}) {
   function stopDragging() {
     cancelHold();
     endDragSession();
+    if (framePending != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(framePending);
+    framePending = null;
+    document.removeEventListener('touchmove', blockTouchScroll);
     if (isDragging && activeItem) {
-      activeItem.classList.remove(dragClass);
+      sortableLetGo(activeItem, dragPrevStyle, dragClass);
+      dragPrevStyle = null;
       onReorder();
     }
     isDragging = false;
@@ -2068,7 +2056,7 @@ function createSortableList(container, options = {}) {
       if (ev.cancelable) ev.preventDefault();
       lastClientX = ev.clientX;
       lastClientY = ev.clientY;
-      moveItem(ev.clientY, ev.clientX);
+      queueFrame();
       queueAutoScroll();
     };
 
@@ -2353,7 +2341,7 @@ function closeModal() {
     settle(false);
   }
   if (_modalReturnFocus && typeof _modalReturnFocus.focus === 'function') {
-    try { _modalReturnFocus.focus(); } catch (e) {}
+    try { _modalReturnFocus.focus({ preventScroll: true }); } catch (e) {}
   }
   _modalReturnFocus = null;
 }

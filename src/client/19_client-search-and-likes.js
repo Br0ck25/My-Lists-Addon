@@ -4339,11 +4339,7 @@ function openSelectListModal(id, type, title, poster) {
         if (/^watchlist\\s*\\((movies|shows|series)\\)$/i.test(String(listName).trim())) {
           listName = 'Watchlist';
         }
-        customLists.push({
-          name: listName,
-          url: urlInput.value,
-          row: row
-        });
+        pickerAddList(customLists, { name: listName, slug: slug, url: urlInput.value, row: row });
       } catch(e) {}
     }
   });
@@ -4354,10 +4350,10 @@ function openSelectListModal(id, type, title, poster) {
       const l = localMap[slug];
       if (!l) return;
       if (l.type && l.type !== 'mixed' && l.type !== type) return;
-      const existing = customLists.find(c => c.url && (c.url.includes(slug) || (c.name && c.name.toLowerCase() === (l.name || '').toLowerCase())));
+      const existing = customLists.find(c => c.slug === slug || (c.url && (c.url.includes(slug) || (c.name && c.name.toLowerCase() === (l.name || '').toLowerCase()))));
       if (!existing) {
         customLists.push({
-          name: l.name || 'Custom List',
+          name: l.name || 'Custom List', slug: slug,
           url: 'customlist:v1:' + JSON.stringify({ listId: generateChannelId(), localSlug: slug, type: l.type || 'mixed', items: l.items || [], shuffle: false }),
           row: null
         });
@@ -4370,10 +4366,10 @@ function openSelectListModal(id, type, title, poster) {
       if (!l || !l.slug) return;
       if (l.slug === 'watch-history' || l.slug === 'continue-watching' || l.slug === 'airing-next') return;
       if (l.type && l.type !== 'mixed' && l.type !== type) return;
-      const existing = customLists.find(c => c.url && (c.url.includes(l.slug) || (c.name && c.name.toLowerCase() === (l.name || '').toLowerCase())));
+      const existing = customLists.find(c => c.slug === l.slug || (c.url && (c.url.includes(l.slug) || (c.name && c.name.toLowerCase() === (l.name || '').toLowerCase()))));
       if (!existing) {
         customLists.push({
-          name: l.name || 'Custom List',
+          name: l.name || 'Custom List', slug: l.slug,
           url: 'customlist:v1:' + JSON.stringify({ listId: generateChannelId(), creatorSlug: l.slug, creatorOwner: (typeof activeCreator !== 'undefined' && activeCreator) ? activeCreator.creatorName : undefined, type: l.type || 'mixed', items: l.items || [], shuffle: false, visibility: l.visibility || 'private' }),
           row: null
         });
@@ -4585,7 +4581,7 @@ function openSelectListModal(id, type, title, poster) {
 
   if (html) {
     html += '<div class="u-mt-16px u-pt-12px u-bdt-1px_dashed_v_border u-ta-center">' +
-      '<button type="button" class="lc-btn secondary u-fs-v_font_size_base" style="width:100%;" data-act="closeSelectListModal" data-act-then="openCreateListModal">+ Create New List</button>' +
+      '<button type="button" class="lc-btn secondary u-fs-v_font_size_base" style="width:100%;" data-act="openCreateListFromPicker">+ Create New List</button>' +
     '</div>';
   }
 
@@ -4598,8 +4594,7 @@ function openSelectListModal(id, type, title, poster) {
       if (lnk) {
         lnk.onclick = function(e) {
           e.preventDefault();
-          closeSelectListModal();
-          if (typeof openCreateListModal === 'function') openCreateListModal();
+          openCreateListFromPicker();
         };
       }
     }, 0);

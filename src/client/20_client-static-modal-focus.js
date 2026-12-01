@@ -25,7 +25,7 @@ function syncStaticModalFocus() {
   const opener = _staticModalOpener;
   _staticModalOpener = null;
   if (opener && typeof opener.focus === 'function') {
-    try { opener.focus(); } catch (e) {}
+    try { opener.focus({ preventScroll: true }); } catch (e) {}
   }
 }
 

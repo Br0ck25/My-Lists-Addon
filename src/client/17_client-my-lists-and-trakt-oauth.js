@@ -3680,7 +3680,7 @@ function getAllWebsiteListsGrouped() {
       const slug = customSlugs[i];
       const cl = localCustom[slug];
       if (cl && cl.name) {
-        const url = 'customlist:v1:' + JSON.stringify({ listId: cl.listId || slug, type: cl.type || 'movie', items: cl.items || [] });
+        const url = 'customlist:v1:' + JSON.stringify(Object.assign({ listId: cl.listId || slug, type: cl.type || 'movie', items: cl.items || [] }, collectionListIdentityFields(slug)));
         addToList('Your Custom Lists', cl.name, url, cl.type || 'movie');
       }
     }
@@ -4029,13 +4029,13 @@ function renderCustomCollections() {
 
     let listsPreviewHtml = '';
     if (listCount > 0) {
-      listsPreviewHtml = '<div class="u-mt-10px u-pt-10px u-bdt-1px_solid_v_border"' + (isExpanded ? '' : ' style="display:none;"') + ' id="colFolderContent_' + escapeAttr(col.id) + '">' +
+      listsPreviewHtml = '<div class="u-mt-10px u-pt-10px u-bdt-1px_solid_v_border"' + (isExpanded ? '' : ' style="display:none;"') + ' id="colFolderContent_' + escapeAttr(col.id) + '" data-collection-folder-lists="' + escapeAttr(col.id) + '">' +
         '<div class="u-fs-v_font_size_xs u-fw-600 u-c-v_muted u-mb-8px u-tt-uppercase">Lists inside this folder:</div>' +
         col.lists.map(function (l, lidx) {
           const lType = l.type || 'movie';
           const listName = l.name || 'Unnamed List';
-          return '<div class="list-card u-mb-8px" data-url="' + escapeAttr(l.url || '') + '">' +
-            '<div class="list-card-header">' +
+          return '<div class="list-card u-mb-8px" data-url="' + escapeAttr(l.url || '') + '" data-collection-list-index="' + lidx + '">' +
+            '<div class="list-card-header">' + (col.lists.length > 1 ? listDragHandleHtml() : '') +
               '<div class="list-card-body">' +
                 '<div class="u-ai-center u-gap-8px" style="display:flex; flex-wrap:wrap;">' +
                   '<span class="list-card-title">' + escapeHtml(listName) + '</span>' +
@@ -4049,7 +4049,7 @@ function renderCustomCollections() {
                 '<button type="button" class="lc-btn btn-ghost u-p-4px_8px u-fs-v_font_size_xs" title="Remove from collection" aria-label="Remove ' + escapeAttr(listName) + '" data-act="removeListFromSavedCollection" data-act-args="' + appActArgs([col.id, lidx]) + '">&#x2715;</button>' +
               '</div>' +
             '</div>' +
-            '<div class="list-card-posters poster-preview-slot" data-name="' + escapeAttr(listName) + '" data-url="' + escapeAttr(l.url || '') + '" data-type="' + escapeAttr(lType) + '"></div>' +
+            '<div class="list-card-posters poster-preview-slot" data-name="' + escapeAttr(listName) + '" data-url="' + escapeAttr(collectionListPreviewUrl(l)) + '" data-type="' + escapeAttr(lType) + '"></div>' +
           '</div>';
         }).join('') +
       '</div>';
@@ -4086,7 +4086,7 @@ function renderCustomCollections() {
     '</div>';
     }).join('') + '</div></details>';
   }).join('');
-
+  bindCollectionListDrag(box);
   if (typeof populateSearchResultPosters === 'function') {
     setTimeout(populateSearchResultPosters, 0);
   }

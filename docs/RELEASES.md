@@ -60,6 +60,16 @@ The owner decided to release the new version **one phase at a time, straight to 
 
 ---
 
+## Add / Remove from Lists, collections and drag-and-drop fixes (built 2026-12-01, stamp 64b73426b4; prepared, not deployed)
+
+- **The page no longer jumps to the top** when Add / Remove from Lists closes. Giving focus back to the control that opened it scrolled the page to that control; it now gives focus back without scrolling.
+- **A list shows once** in Add / Remove from Lists, even if the page holds two rows for the same list.
+- **A new list no longer starts with a title in it.** The title last opened in Add / Remove from Lists stayed remembered and was added to the next list made from the Lists tab. It is now only carried over by "+ Create New List" inside the dialog.
+- **Dragging is smooth.** The card follows the pointer, the others slide aside, a grid no longer throws the card to the start of a row when the pointer is over its own slot, and a finger dragging a card no longer scrolls the page.
+- **Lists inside a collection folder can be dragged** into a new order (View Lists), like the folders. The order is what is sent to Nuvio.
+- **A list in a collection folder follows the list.** Lists picked from this browser went in as the items on the day they were picked, with nothing naming the list. They are now named, so titles added or removed reach Nuvio. **Existing collections need one Update Nuvio** to pick this up. The folder's poster strip on the website also shows the list as it is now.
+- **Not changed:** a Nuvio collection showing "Movies"/"Series" instead of the list name. The server sends the list name both on the folder source and as the catalog name in the manifest (checked by reading the manifest a collection produces), so the cause is not found; it needs a screenshot or the collection's JSON from Nuvio.
+
 ## My Channels play on a paired Nuvio TV (built 2026-11-16, stamp f6e57cc1ef; prepared, not deployed)
 
 Owner report (2026-11-16): the Nuvio TV Launcher listed no programmes for the account's own channels (Avatar, Saturday Classics Cartoons, The Complete Arrowverse Timeline). Since pairing hands a TV a secret install token (SEC-01/02), the TV asks for schedules and channel catalogs with that token. Those two routes found the channel's account by comparing the token to `installs.token_hash`, which holds only its hash, so they found no account: every channel came back `missing` and its catalog empty. By username they worked, and the sync answer itself already listed the channels.
