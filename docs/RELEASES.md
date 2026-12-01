@@ -2871,3 +2871,8 @@ Owner decisions of 2026-11-10 on the open items of `docs/audit-2026-11-10/`. Rea
 - `POST /api/nuvio-tv/progress { targetId, action: "removeAiring", imdbId }` does what the "x" on a website Airing Next poster does: the show (and its `tmdb:` alias) is marked in `removedAiringNext` at the furthest episode watched so far, and dropped from the saved `airingNext` list, so the website and every TV stop showing it. Watching a newer episode brings it back, as on the website. `src/api/82_tv-progress-routes.js` (`tvRemoveAiring`).
 - The Airing Next read-back (`action: "get"`) now also leaves out a show whose removal still stands, so an older copy of the list cannot bring it back.
 - `tests/nuvio-tv-airing-remove.test.mjs`: the list and the marks, the other show kept, a bad id, removing twice, and no fall-back to a stale list.
+
+## 2026-12-01 — My Lists TV: Live TV playlists and guides kept on the account (build `8a2224d066`, prepared)
+- `POST /api/nuvio-tv/setup` now also carries `live: { playlists: [{ name, url }], epgs: [url] }` (up to 20 of each, http or https links only), stored encrypted with the stream addons in the same per-account record, because IPTV links hold a private key. `action: "get"` returns `live` next to `addons`.
+- A set may send either part or both: a part left out keeps what is stored, so an older launcher that sends only `addons` cannot empty the playlists.
+- `tests/nuvio-tv-setup-live.test.mjs`: stored and read back by a second device of the account, encrypted at rest, the other part kept, bad links dropped, the cap, and an empty set refused. Whole suite: the same two failures as before the change (`size-budget` on `07_source-fetchers-tmdb-simkl.js`, `strip-js-comments`), none new.
