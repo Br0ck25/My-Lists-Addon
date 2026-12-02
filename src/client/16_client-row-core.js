@@ -3940,6 +3940,7 @@ function syncCustomListToCatalogRows(slug, items, name, type) {
   });
 
   if (updatedAny) {
+    addMissingMixedRows(slug, items);
     if (typeof saveState === 'function') saveState();
     if (typeof renderLivePreview === 'function') renderLivePreview();
   }

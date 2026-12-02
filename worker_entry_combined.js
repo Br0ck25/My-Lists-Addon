@@ -34,7 +34,7 @@ const WORKER_BUILD_DATE = "2026-12-02";
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "61cc6cf857";
+const WORKER_BUILD = "4f3463d511";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -44874,6 +44874,7 @@ function syncCustomListToCatalogRows(slug, items, name, type) {
   });
 
   if (updatedAny) {
+    addMissingMixedRows(slug, items);
     if (typeof saveState === 'function') saveState();
     if (typeof renderLivePreview === 'function') renderLivePreview();
   }
@@ -52981,6 +52982,81 @@ function combineMixedListItems(edited, current, applyEdit) {
   const currentIds = new Set((edited || []).map(it => it.imdbId || it.id));
   return (edited || []).concat((current || []).filter(it => !currentIds.has(it.imdbId || it.id)));
 }
+
+// A mixed list is two catalog rows, one for movies and one for shows. A row for a kind the list has no titles of
+// only ever says "no items found", so it is added only when that kind has titles. A list with none of either (just
+// made, still empty) gets both, so whatever is added first has a row to appear in.
+function mixedRowWanted(kind, movies, series) {
+  const own = kind === 'movie' ? movies : series;
+  const other = kind === 'movie' ? series : movies;
+  return !!(own && own.length) || !(other && other.length);
+}
+
+// The other half of that: once a mixed list already in the catalog gains its first title of the kind it had no row
+// for, the row is added then. The new row is a copy of the one beside it with the other kind's titles.
+function addMissingMixedRows(slug, items) {
+  if (!slug || !Array.isArray(items)) return;
+  const local = (typeof loadLocalCustomLists === 'function') ? loadLocalCustomLists() : {};
+  const account = (typeof lastCreatorListsData !== 'undefined' && Array.isArray(lastCreatorListsData)) ? lastCreatorListsData.find((l) => l && l.slug === slug) : null;
+  const listType = (account && account.type) || (local[slug] && local[slug].type);
+  if (listType !== 'mixed') return;
+  const isSeries = (it) => !!it && (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || !!it.showId);
+  const have = {};
+  let template = null;
+  let rowName = '';
+  document.querySelectorAll('#lists .entry').forEach((entry) => {
+    const urlInput = entry.querySelector('.url');
+    if (!urlInput || urlInput.value.indexOf('customlist:v1:') !== 0) return;
+    try {
+      const p = JSON.parse(urlInput.value.slice('customlist:v1:'.length));
+      if (![p.localSlug, p.listSlug, p.creatorSlug, p.slug].includes(slug) || (p.type !== 'movie' && p.type !== 'series')) return;
+      have[p.type] = true;
+      if (!template) { template = p; rowName = (entry.querySelector('.name') || {}).value || ''; }
+    } catch (e) {}
+  });
+  if (!template || (have.movie && have.series)) return;
+  const kind = have.movie ? 'series' : 'movie';
+  const titles = items.filter((it) => (kind === 'series') === isSeries(it));
+  if (!titles.length) return;
+  const payload = Object.assign({}, template, { listId: generateChannelId(), type: kind, items: titles });
+  addRow(rowName || mixedRowName(slug), 'customlist:v1:' + JSON.stringify(payload), kind, true, 'Custom Lists');
+}
+// The Add / Remove from Lists picker and the list page behind it.
+//
+// The picker changes and saves the list, but nothing told the list page open behind it, so the title's tile stayed
+// on screen (and in that page's cached copy, which is what coming back to the list shows) until the page was
+// reloaded. The tile's own red x does this itself; the picker did not.
+//
+// The picker remembers the poster it was opened from. When it takes the title out of a list, and that poster sits in
+// that list's own page (its red x names the list), the tile goes and the cached copy loses the title. A poster on a
+// search result, a Discover row or another list is left alone: the title is still in the lists it is shown for.
+function notePickerSourceTile(tile) {
+  window._selectListModalSourceTile = tile || null;
+}
+
+function dropPickerRemovedTile(id, slug) {
+  const tile = window._selectListModalSourceTile;
+  if (!tile || !slug || !tile.isConnected) return;
+  const card = (tile.closest && tile.closest('.live-preview-poster-card, .list-card-mini-poster-tile')) || tile;
+  const xBtn = card.querySelector && card.querySelector('.cw-remove-btn[data-remove-type="custom"]');
+  if (!xBtn || xBtn.dataset.removeSlug !== slug) return;
+  card.style.opacity = '0';
+  card.style.transform = 'scale(0.85)';
+  card.style.transition = 'all 0.2s ease';
+  setTimeout(() => {
+    if (card.parentNode) card.parentNode.removeChild(card);
+    const grid = document.getElementById('detailGrid');
+    const remaining = grid ? grid.querySelectorAll('.live-preview-poster-card').length : 0;
+    if (typeof window._updateListDetailsItemCount === 'function') window._updateListDetailsItemCount(remaining);
+  }, 200);
+  const cache = window._listPreloadedCache || {};
+  const targetId = String(xBtn.dataset.removeId || id);
+  Object.keys(cache).forEach((key) => {
+    if (key.indexOf(slug) !== -1 && cache[key] && Array.isArray(cache[key].sample)) {
+      cache[key].sample = cache[key].sample.filter((it) => it && String(it.id || it.imdbId) !== targetId);
+    }
+  });
+}
 function guessNameFromUrl(u) {
   try {
     // Slug words a plain per-word title-case gets wrong -- known acronyms
@@ -55635,6 +55711,7 @@ document.addEventListener('click', async (e) => {
     const type = clickEl.dataset.type || posterEl.dataset.type || 'movie';
     const title = clickEl.dataset.title || posterEl.dataset.title || '';
     const poster = clickEl.dataset.poster || posterEl.dataset.poster || (posterEl.querySelector('img') && posterEl.querySelector('img').src) || '';
+    notePickerSourceTile(posterEl);
     openSelectListModal(id, type, title, poster);
     return;
   }
@@ -56146,6 +56223,7 @@ window.openSelectListModalFromItemModal = function() {
   const d = window._currentItemDetails;
   if (!d || !d.id) return;
   const isSeries = (d.seasonsData && d.seasonsData.length > 0) || d.type === 'series' || d.type === 'tv';
+  notePickerSourceTile(null);
   openSelectListModal(d.id, isSeries ? 'series' : 'movie', d.title || '', d.poster || '');
 };
 
@@ -57951,6 +58029,7 @@ function toggleItemInCustomListUrl(originalId, imdbId, type, listIdx, shouldBeIn
       const nameInput = list.row ? list.row.querySelector('.name') : null;
       const rowName = (nameInput ? nameInput.value : '') || list.name || '';
       syncCustomListPayload(payload, rowName, applyEdit);
+      if (!shouldBeInList) dropPickerRemovedTile(originalId, targetSlug);
     }
     return changed;
     
@@ -73186,9 +73265,9 @@ function saveCustomList() {
           const movies = customListDraftItems.filter(it => (it.kind === 'movie' || it.type === 'movie' || (!it.kind && !it.type && !it.showId)));
           const series = customListDraftItems.filter(it => (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || it.showId));
           const moviePayload = { listId: generateChannelId(), creatorSlug: slug, listSlug: slug, creatorOwner: activeCreator.creatorName, type: 'movie', items: movies, shuffle: shuffle, publishedUrl: visibility === 'public' ? data.url : undefined };
-          addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(moviePayload), 'movie', true, 'Custom Lists');
+          if (mixedRowWanted('movie', movies, series)) addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(moviePayload), 'movie', true, 'Custom Lists');
           const seriesPayload = { listId: generateChannelId(), creatorSlug: slug, listSlug: slug, creatorOwner: activeCreator.creatorName, type: 'series', items: series, shuffle: shuffle, publishedUrl: visibility === 'public' ? data.url : undefined };
-          addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(seriesPayload), 'series', true, 'Custom Lists');
+          if (mixedRowWanted('series', movies, series)) addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(seriesPayload), 'series', true, 'Custom Lists');
         } else {
           const payload = { listId: generateChannelId(), creatorSlug: slug, listSlug: slug, creatorOwner: activeCreator.creatorName, type: listType, items: customListDraftItems, shuffle: shuffle, publishedUrl: visibility === 'public' ? data.url : undefined };
           addRow(name, 'customlist:v1:' + JSON.stringify(payload), listType, true, 'Custom Lists');
@@ -73230,9 +73309,9 @@ function saveCustomList() {
         const movies = customListDraftItems.filter(it => (it.kind === 'movie' || it.type === 'movie' || (!it.kind && !it.type && !it.showId)));
         const series = customListDraftItems.filter(it => (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || it.showId));
         const moviePayload = { listId: generateChannelId(), localSlug: slug, listSlug: slug, type: 'movie', items: movies, shuffle: shuffle };
-        addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(moviePayload), 'movie', true, 'Custom Lists');
+        if (mixedRowWanted('movie', movies, series)) addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(moviePayload), 'movie', true, 'Custom Lists');
         const seriesPayload = { listId: generateChannelId(), localSlug: slug, listSlug: slug, type: 'series', items: series, shuffle: shuffle };
-        addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(seriesPayload), 'series', true, 'Custom Lists');
+        if (mixedRowWanted('series', movies, series)) addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(seriesPayload), 'series', true, 'Custom Lists');
       } else {
         const payload = { listId: generateChannelId(), localSlug: slug, listSlug: slug, type: listType, items: customListDraftItems, shuffle: shuffle };
         addRow(name, 'customlist:v1:' + JSON.stringify(payload), listType, true, 'Custom Lists');
@@ -82785,9 +82864,9 @@ if (_creatorDashEl) {
         const movies = items.filter(it => (it.kind === 'movie' || it.type === 'movie' || (!it.kind && !it.type && !it.showId)));
         const series = items.filter(it => (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || it.showId));
         const mPayload = { listId: generateChannelId(), creatorSlug: slug, listSlug: slug, creatorOwner: listMeta.creatorName || (activeCreator ? activeCreator.creatorName : undefined), type: 'movie', items: movies, shuffle: false, publishedUrl: listMeta.url || undefined };
-        addRow(mixedRowName(listMeta.name), 'customlist:v1:' + JSON.stringify(mPayload), 'movie', true, 'Custom Lists');
+        if (mixedRowWanted('movie', movies, series)) addRow(mixedRowName(listMeta.name), 'customlist:v1:' + JSON.stringify(mPayload), 'movie', true, 'Custom Lists');
         const sPayload = { listId: generateChannelId(), creatorSlug: slug, listSlug: slug, creatorOwner: listMeta.creatorName || (activeCreator ? activeCreator.creatorName : undefined), type: 'series', items: series, shuffle: false, publishedUrl: listMeta.url || undefined };
-        addRow(mixedRowName(listMeta.name), 'customlist:v1:' + JSON.stringify(sPayload), 'series', true, 'Custom Lists');
+        if (mixedRowWanted('series', movies, series)) addRow(mixedRowName(listMeta.name), 'customlist:v1:' + JSON.stringify(sPayload), 'series', true, 'Custom Lists');
       } else {
         // creatorSlug + creatorOwner, same as the mixed branch above: without
         // them the server can never re-read this list live and the row stays
@@ -83339,9 +83418,9 @@ async function submitCreateListModal() {
           const movies = initialItems.filter(it => (it.kind === 'movie' || it.type === 'movie' || (!it.kind && !it.type && !it.showId)));
           const series = initialItems.filter(it => (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || it.showId));
           const mPayload = Object.assign({}, updatedPayload, { listId: generateChannelId(), type: 'movie', items: movies });
-          addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(mPayload), 'movie', true, 'Custom Lists');
+          if (mixedRowWanted('movie', movies, series)) addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(mPayload), 'movie', true, 'Custom Lists');
           const sPayload = Object.assign({}, updatedPayload, { listId: generateChannelId(), type: 'series', items: series });
-          addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(sPayload), 'series', true, 'Custom Lists');
+          if (mixedRowWanted('series', movies, series)) addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(sPayload), 'series', true, 'Custom Lists');
         } else {
           addRow(name, 'customlist:v1:' + JSON.stringify(updatedPayload), type, true, 'Custom Lists');
         }
@@ -83369,9 +83448,9 @@ async function submitCreateListModal() {
           const movies = initialItems.filter(it => (it.kind === 'movie' || it.type === 'movie' || (!it.kind && !it.type && !it.showId)));
           const series = initialItems.filter(it => (it.kind === 'series' || it.type === 'series' || it.type === 'tv' || it.showId));
           const mPayload = Object.assign({}, payload, { listId: generateChannelId(), type: 'movie', items: movies });
-          addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(mPayload), 'movie', true, 'Custom Lists');
+          if (mixedRowWanted('movie', movies, series)) addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(mPayload), 'movie', true, 'Custom Lists');
           const sPayload = Object.assign({}, payload, { listId: generateChannelId(), type: 'series', items: series });
-          addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(sPayload), 'series', true, 'Custom Lists');
+          if (mixedRowWanted('series', movies, series)) addRow(mixedRowName(name), 'customlist:v1:' + JSON.stringify(sPayload), 'series', true, 'Custom Lists');
         } else {
           addRow(name, 'customlist:v1:' + JSON.stringify(payload), type, true, 'Custom Lists');
         }

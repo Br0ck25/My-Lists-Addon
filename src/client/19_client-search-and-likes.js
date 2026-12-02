@@ -2652,6 +2652,7 @@ document.addEventListener('click', async (e) => {
     const type = clickEl.dataset.type || posterEl.dataset.type || 'movie';
     const title = clickEl.dataset.title || posterEl.dataset.title || '';
     const poster = clickEl.dataset.poster || posterEl.dataset.poster || (posterEl.querySelector('img') && posterEl.querySelector('img').src) || '';
+    notePickerSourceTile(posterEl);
     openSelectListModal(id, type, title, poster);
     return;
   }
@@ -3163,6 +3164,7 @@ window.openSelectListModalFromItemModal = function() {
   const d = window._currentItemDetails;
   if (!d || !d.id) return;
   const isSeries = (d.seasonsData && d.seasonsData.length > 0) || d.type === 'series' || d.type === 'tv';
+  notePickerSourceTile(null);
   openSelectListModal(d.id, isSeries ? 'series' : 'movie', d.title || '', d.poster || '');
 };
 
@@ -4968,6 +4970,7 @@ function toggleItemInCustomListUrl(originalId, imdbId, type, listIdx, shouldBeIn
       const nameInput = list.row ? list.row.querySelector('.name') : null;
       const rowName = (nameInput ? nameInput.value : '') || list.name || '';
       syncCustomListPayload(payload, rowName, applyEdit);
+      if (!shouldBeInList) dropPickerRemovedTile(originalId, targetSlug);
     }
     return changed;
     
