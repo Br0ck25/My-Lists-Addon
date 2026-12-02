@@ -30,6 +30,7 @@ function pickerListCardFor(id, slug) {
 }
 
 function dropPickerRemovedTile(id, slug) {
+  forgetItemInListPageUrl(slug, id);
   const found = slug ? pickerListCardFor(id, slug) : null;
   if (!found || !found.card) return;
   const card = found.card;
@@ -49,4 +50,29 @@ function dropPickerRemovedTile(id, slug) {
       cache[key].sample = cache[key].sample.filter((it) => it && String(it.id || it.imdbId) !== targetId);
     }
   });
+}
+
+// The list page's own address. Opening a custom list puts a snapshot of its items in the address (#/list?...&url=
+// customlist:v1:{items}) and in the history entry, and a hard refresh opens the list from that snapshot -- before
+// the account's lists have loaded to say otherwise. A title taken out of the list has to come out of the snapshot
+// too, or the refresh brings it back while the list itself, and the picker, say it is gone.
+function forgetItemInListPageUrl(slug, id) {
+  try {
+    const state = history.state;
+    if (!slug || !state || state.view !== 'list' || String(state.listUrl || '').indexOf('customlist:v1:') !== 0) return;
+    const payload = JSON.parse(state.listUrl.slice('customlist:v1:'.length));
+    if (![payload.localSlug, payload.listSlug, payload.creatorSlug, payload.slug].includes(slug) || !Array.isArray(payload.items)) return;
+    const bare = (v) => String(v || '').replace(/^tmdb:/, '');
+    payload.items = payload.items.filter((it) => !it || (bare(it.id) !== bare(id) && bare(it.imdbId) !== bare(id)));
+    const listUrl = 'customlist:v1:' + JSON.stringify(payload);
+    const safeUrl = listUrl.length < 1500 ? listUrl : '';
+    let address = location.pathname + (location.search || '') + (location.hash || '');
+    if ((location.hash || '').indexOf('#/list?') === 0) {
+      const params = new URLSearchParams(location.hash.slice('#/list?'.length));
+      params.set('url', safeUrl);
+      address = location.pathname + (location.search || '') + '#/list?' + params.toString();
+    }
+    history.replaceState(Object.assign({}, state, { listUrl: safeUrl }), '', address);
+    window._currentListDetailsKey = (state.name || '') + '::' + (state.type || '') + '::' + safeUrl;
+  } catch (e) {}
 }

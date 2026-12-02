@@ -34,7 +34,7 @@ const WORKER_BUILD_DATE = "2026-12-02";
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "de4cc0a717";
+const WORKER_BUILD = "859ebff534";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -52971,18 +52971,6 @@ function pickerAddList(lists, entry) {
   if (lists.some(function (c) { return (entry.slug && c.slug === entry.slug) || (name && String(c.name || '').trim().toLowerCase() === name); })) return;
   lists.push(entry);
 }
-// The items to save for a mixed list (movies and shows together) after one title is added or taken out.
-//
-// This used to be "the edited items, plus every item the list held that the edit does not mention" -- meant to
-// keep the other kind of title. A title just taken out is exactly an item the list held that the edit no longer
-// mentions, so it was put straight back and Remove did not last. With the edit available as a function, it is
-// simply applied to the list as it stands, which keeps everything else and takes out only what was removed.
-function combineMixedListItems(edited, current, applyEdit) {
-  if (typeof applyEdit === 'function') return applyEdit(current);
-  const currentIds = new Set((edited || []).map(it => it.imdbId || it.id));
-  return (edited || []).concat((current || []).filter(it => !currentIds.has(it.imdbId || it.id)));
-}
-
 // A mixed list is two catalog rows, one for movies and one for shows. A row for a kind the list has no titles of
 // only ever says "no items found", so it is added only when that kind has titles. A list with none of either (just
 // made, still empty) gets both, so whatever is added first has a row to appear in.
@@ -53053,6 +53041,7 @@ function pickerListCardFor(id, slug) {
 }
 
 function dropPickerRemovedTile(id, slug) {
+  forgetItemInListPageUrl(slug, id);
   const found = slug ? pickerListCardFor(id, slug) : null;
   if (!found || !found.card) return;
   const card = found.card;
@@ -53072,6 +53061,31 @@ function dropPickerRemovedTile(id, slug) {
       cache[key].sample = cache[key].sample.filter((it) => it && String(it.id || it.imdbId) !== targetId);
     }
   });
+}
+
+// The list page's own address. Opening a custom list puts a snapshot of its items in the address (#/list?...&url=
+// customlist:v1:{items}) and in the history entry, and a hard refresh opens the list from that snapshot -- before
+// the account's lists have loaded to say otherwise. A title taken out of the list has to come out of the snapshot
+// too, or the refresh brings it back while the list itself, and the picker, say it is gone.
+function forgetItemInListPageUrl(slug, id) {
+  try {
+    const state = history.state;
+    if (!slug || !state || state.view !== 'list' || String(state.listUrl || '').indexOf('customlist:v1:') !== 0) return;
+    const payload = JSON.parse(state.listUrl.slice('customlist:v1:'.length));
+    if (![payload.localSlug, payload.listSlug, payload.creatorSlug, payload.slug].includes(slug) || !Array.isArray(payload.items)) return;
+    const bare = (v) => String(v || '').replace(/^tmdb:/, '');
+    payload.items = payload.items.filter((it) => !it || (bare(it.id) !== bare(id) && bare(it.imdbId) !== bare(id)));
+    const listUrl = 'customlist:v1:' + JSON.stringify(payload);
+    const safeUrl = listUrl.length < 1500 ? listUrl : '';
+    let address = location.pathname + (location.search || '') + (location.hash || '');
+    if ((location.hash || '').indexOf('#/list?') === 0) {
+      const params = new URLSearchParams(location.hash.slice('#/list?'.length));
+      params.set('url', safeUrl);
+      address = location.pathname + (location.search || '') + '#/list?' + params.toString();
+    }
+    history.replaceState(Object.assign({}, state, { listUrl: safeUrl }), '', address);
+    window._currentListDetailsKey = (state.name || '') + '::' + (state.type || '') + '::' + safeUrl;
+  } catch (e) {}
 }
 function guessNameFromUrl(u) {
   try {
@@ -58101,8 +58115,10 @@ async function syncCustomListPayload(payload, name, applyEdit) {
           : null;
         const finalType = (creatorListMeta && creatorListMeta.type) ? creatorListMeta.type : (payload.type || 'movie');
         let combinedItems = payload.items;
-        if (finalType === 'mixed' && creatorListMeta && Array.isArray(creatorListMeta.items)) {
-          combinedItems = combineMixedListItems(payload.items, creatorListMeta.items, applyEdit);
+        // A mixed list's rows each hold one kind of title, so the one add or removal is applied to the whole
+        // list as it stands; merging "the other items" back in used to put a removed title straight back.
+        if (finalType === 'mixed' && applyEdit && creatorListMeta && Array.isArray(creatorListMeta.items)) {
+          combinedItems = applyEdit(creatorListMeta.items);
         }
         // A whole-list replacement of an existing account list, sent with no
         // baseline: one of the three slug-bearing call sites that left the
@@ -58143,8 +58159,8 @@ async function syncCustomListPayload(payload, name, applyEdit) {
       const existing = map[payload.localSlug];
       const finalType = (existing && existing.type) ? existing.type : (payload.type || 'movie');
       let combinedItems = payload.items;
-      if (finalType === 'mixed' && existing && Array.isArray(existing.items)) {
-        combinedItems = combineMixedListItems(payload.items, existing.items, applyEdit);
+      if (finalType === 'mixed' && applyEdit && existing && Array.isArray(existing.items)) {
+        combinedItems = applyEdit(existing.items);
       }
       if (existing) {
         existing.items = combinedItems;
@@ -83966,6 +83982,7 @@ function removeCustomListItemDirect(id, slug, btn) {
     }
   }
   const targetId = String(id);
+  forgetItemInListPageUrl(slug, targetId);
   // The edit itself, as a function, so saveCreatorListWithBaseline can re-apply it to
   // whatever another device saved instead of re-sending a stale array.
   const removeMatching = (items) => (items || []).filter(

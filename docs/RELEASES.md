@@ -2891,3 +2891,6 @@ Owner decisions of 2026-11-10 on the open items of `docs/audit-2026-11-10/`. Rea
 ## 2026-12-02 — Removing a title from the details page's picker updates the list behind it (build `de4cc0a717`, prepared)
 - The picker opened from a title's details page has no poster to remember, so the list page behind it was never told. It now finds the title's tile in the open list page (`pickerListCardFor`, `src/client/19_client-picker-view-sync.js`) and removes it and its cached copy.
 - A list opened by slug now prefers the account's own copy over a catalog row's saved snapshot, which could be older (`findCustomListBySlugOrName`). Tests in `tests/picker-removes-tile.client.test.mjs`.
+
+## 2026-12-02 — A title removed from a custom list stays out after a hard refresh (build `859ebff534`, prepared)
+- Opening a custom list puts a snapshot of its items in the page address and history entry, and a hard refresh reopens the list from that snapshot before the account's lists have loaded. Taking a title out (from the picker or the tile's red x) now takes it out of the snapshot too (`forgetItemInListPageUrl`, `src/client/19_client-picker-view-sync.js`). Tests in `tests/picker-removes-tile.client.test.mjs`.

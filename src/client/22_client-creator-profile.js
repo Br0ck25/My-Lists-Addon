@@ -6762,6 +6762,7 @@ function removeCustomListItemDirect(id, slug, btn) {
     }
   }
   const targetId = String(id);
+  forgetItemInListPageUrl(slug, targetId);
   // The edit itself, as a function, so saveCreatorListWithBaseline can re-apply it to
   // whatever another device saved instead of re-sending a stale array.
   const removeMatching = (items) => (items || []).filter(

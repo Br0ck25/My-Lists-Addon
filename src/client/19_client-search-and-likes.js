@@ -5026,8 +5026,10 @@ async function syncCustomListPayload(payload, name, applyEdit) {
           : null;
         const finalType = (creatorListMeta && creatorListMeta.type) ? creatorListMeta.type : (payload.type || 'movie');
         let combinedItems = payload.items;
-        if (finalType === 'mixed' && creatorListMeta && Array.isArray(creatorListMeta.items)) {
-          combinedItems = combineMixedListItems(payload.items, creatorListMeta.items, applyEdit);
+        // A mixed list's rows each hold one kind of title, so the one add or removal is applied to the whole
+        // list as it stands; merging "the other items" back in used to put a removed title straight back.
+        if (finalType === 'mixed' && applyEdit && creatorListMeta && Array.isArray(creatorListMeta.items)) {
+          combinedItems = applyEdit(creatorListMeta.items);
         }
         // A whole-list replacement of an existing account list, sent with no
         // baseline: one of the three slug-bearing call sites that left the
@@ -5068,8 +5070,8 @@ async function syncCustomListPayload(payload, name, applyEdit) {
       const existing = map[payload.localSlug];
       const finalType = (existing && existing.type) ? existing.type : (payload.type || 'movie');
       let combinedItems = payload.items;
-      if (finalType === 'mixed' && existing && Array.isArray(existing.items)) {
-        combinedItems = combineMixedListItems(payload.items, existing.items, applyEdit);
+      if (finalType === 'mixed' && applyEdit && existing && Array.isArray(existing.items)) {
+        combinedItems = applyEdit(existing.items);
       }
       if (existing) {
         existing.items = combinedItems;

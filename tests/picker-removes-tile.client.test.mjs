@@ -99,3 +99,36 @@ describe("a list opened by slug prefers the account's copy over a catalog row's 
     assert.deepEqual(found.items.map((i) => i.id), ["tt2"]);
   });
 });
+
+describe("the list page's address forgets a removed title", () => {
+  const payload = (items) => "customlist:v1:" + JSON.stringify({ creatorSlug: "docs", listSlug: "docs", type: "movie", items });
+  function open(items) {
+    const c = loadClient({ signedIn: "alice" });
+    const url = payload(items);
+    c.get("history").state = { view: "list", name: "Docs", type: "movie", listUrl: url };
+    c.get("location").pathname = "/";
+    c.get("location").hash = "#/list?" + new URLSearchParams({ name: "Docs", type: "movie", url }).toString();
+    return c;
+  }
+  const lastReplace = (c) => c.get("historyCalls").filter((h) => h.kind === "replace").at(-1).args;
+  const itemsIn = (url) => JSON.parse(url.slice("customlist:v1:".length)).items.map((i) => i.id);
+
+  it("takes the title out of the snapshot a hard refresh would reopen the list from", () => {
+    const c = open([movie("tt1"), movie("tt2")]);
+    c.call("forgetItemInListPageUrl", "docs", "tt1");
+    const [state, , address] = lastReplace(c);
+    assert.deepEqual(itemsIn(state.listUrl), ["tt2"]);
+    assert.deepEqual(itemsIn(new URLSearchParams(address.slice(address.indexOf("#/list?") + 7)).get("url")), ["tt2"], "and out of the address itself");
+  });
+  it("leaves another list's page alone", () => {
+    const c = open([movie("tt1")]);
+    const before = c.get("historyCalls").filter((h) => h.kind === "replace").length;
+    c.call("forgetItemInListPageUrl", "some-other-list", "tt1");
+    assert.equal(c.get("historyCalls").filter((h) => h.kind === "replace").length, before);
+  });
+  it("is done when the picker removes the title", async () => {
+    const c = open([movie("tt1"), movie("tt2")]);
+    c.call("dropPickerRemovedTile", "tt1", "docs");
+    assert.deepEqual(itemsIn(lastReplace(c)[0].listUrl), ["tt2"]);
+  });
+});
