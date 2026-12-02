@@ -69,6 +69,18 @@ describe("a folder's lists are read live", () => {
     assert.deepEqual(payloadOf(client.call("collectionListPreviewUrl", named)).items, [], "and a title taken out of the list goes");
   });
 
+  it("shows a list put in the folder before lists were named as it is now, not as it was that day", () => {
+    // The folder card draws its posters from the list as stored. A list added before the picker named lists has only
+    // the id and the items of that day, so the card kept showing that day's items while Nuvio (which is sent the named
+    // copy) had the current ones -- "the sync is right, the preview under Show list is old".
+    const client = clientWithList([movie("tt1", "One"), movie("tt2", "Two")]);
+    const stored = oldFolderList([movie("tt9", "Nine")]);
+    const before = JSON.stringify(stored);
+    const shown = payloadOf(client.call("collectionListPreviewUrl", stored));
+    assert.deepEqual(shown.items.map((i) => i.name), ["One", "Two"]);
+    assert.equal(JSON.stringify(stored), before, "display only: the folder stores what it stored");
+  });
+
   it("names the list when it is picked", () => {
     const client = clientWithList([movie("tt1", "One")]);
     const picked = plain(client.call("getAllWebsiteListsGrouped"))["Your Custom Lists"].find((l) => l.name === "Road Trips");

@@ -2522,6 +2522,7 @@ async function pushCreatorSync() {
   // creatorSyncGateOpen. This is the config blob: the catalog rows, which is
   // where "my list rows came back after opening the phone" came from.
   if (!creatorSyncGateOpen()) { deferSyncPush('config'); return; }
+  const pushedRows = collectEntries();
   try {
     const res = await creatorApiFetch(ORIGIN + '/api/creator/sync/save', {
       method: 'POST',
@@ -2529,7 +2530,7 @@ async function pushCreatorSync() {
       body: JSON.stringify({
         creatorName: activeCreator.creatorName,
         creatorKey: creatorKey,
-        config: collectEntries(),
+        config: pushedRows,
         // Not collectKeys() as it stands: see creatorSyncKeysForPush.
         keys: creatorSyncKeysForPush(),
         // Presets and tracking data (watchHistory/continueWatching/etc)
@@ -2568,6 +2569,7 @@ async function pushCreatorSync() {
     if (data && data.ok && typeof data.updatedAt === 'number') {
       window._serverSyncUpdatedAt = data.updatedAt;
       saveSyncBaselines({ config: data.updatedAt });
+      rememberSyncedRows(pushedRows);
     }
     window._lastCreatorSyncPushedAt = Date.now();
   } catch (e) {
@@ -3051,22 +3053,7 @@ async function loadCreatorSync(opts) {
 
     // Only rebuild lists table DOM if the list config actually changed or it's a full initial load
     if (!isBackgroundResume || configChanged) {
-      suppressSave = true;
-      const currentEntries = (typeof collectEntries === 'function') ? collectEntries() : [];
-      const newLocalEntries = currentEntries.filter(cur => {
-        if (!cur || !cur.url) return false;
-        const curUrl = String(cur.url).trim();
-        return !(synced.config || []).some(s => s && String(s.url).trim() === curUrl && s.type === cur.type);
-      });
-      document.getElementById('lists').innerHTML = '';
-      if (Array.isArray(synced.config)) {
-        restoreRows(synced.config);
-      }
-      if (newLocalEntries.length) {
-        restoreRows(newLocalEntries);
-      }
-      renumber();
-      suppressSave = false;
+      rebuildCatalogRowsFromSync(synced.config);
 
       // Re-trigger live preview if catalogs tab has already been visited
       if (window._catalogsInitializedOnce && typeof renderLivePreview === 'function') {

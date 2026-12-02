@@ -2017,11 +2017,10 @@ function createSortableList(container, options = {}) {
     if (activeItem) stopDragging();
 
     const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
-    // A mouse on a handle drags at once -- once it has actually moved, so a
-    // plain click on the handle is not a reorder. Touch waits out a short
-    // hold so a swipe past the handle still scrolls the page; lists without
-    // a handle keep their own hold delay on every pointer.
-    const immediate = !isTouch && !!handleSelector;
+    // A mouse drags once it has moved, so a plain click is not a reorder; touch
+    // waits out a short hold so a swipe still scrolls. Without a handle a mouse
+    // used to wait out the hold too, and moving sooner cancelled the drag.
+    const immediate = !isTouch;
     const delay = immediate ? 0 : (isTouch ? Math.max(holdDelay, 140) : holdDelay);
     // No text selection and no native drag starting under a mouse drag.
     if (!isTouch) e.preventDefault();

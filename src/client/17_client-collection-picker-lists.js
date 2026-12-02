@@ -51,7 +51,9 @@ function collectionListWithIdentity(l) {
 
 // What the folder's poster strip is drawn from: the list as it is now, where this browser knows the list. Display
 // only -- the stored url, and with it the folder, is not touched.
-function collectionListPreviewUrl(l) {
+function collectionListPreviewUrl(stored) {
+  // The list as Nuvio is sent it: a list stored before lists were named gets its name here, so it is read live too.
+  const l = collectionListWithIdentity(stored);
   if (!l || typeof l.url !== 'string' || l.url.indexOf('customlist:v1:') !== 0) return (l && l.url) || '';
   let payload = null;
   try { payload = JSON.parse(l.url.slice('customlist:v1:'.length)); } catch (e) { return l.url; }

@@ -5024,9 +5024,7 @@ async function syncCustomListPayload(payload, name, applyEdit) {
         const finalType = (creatorListMeta && creatorListMeta.type) ? creatorListMeta.type : (payload.type || 'movie');
         let combinedItems = payload.items;
         if (finalType === 'mixed' && creatorListMeta && Array.isArray(creatorListMeta.items)) {
-          const currentIds = new Set((payload.items || []).map(it => it.imdbId || it.id));
-          const otherItems = creatorListMeta.items.filter(it => !currentIds.has(it.imdbId || it.id));
-          combinedItems = (payload.items || []).concat(otherItems);
+          combinedItems = combineMixedListItems(payload.items, creatorListMeta.items, applyEdit);
         }
         // A whole-list replacement of an existing account list, sent with no
         // baseline: one of the three slug-bearing call sites that left the
@@ -5068,9 +5066,7 @@ async function syncCustomListPayload(payload, name, applyEdit) {
       const finalType = (existing && existing.type) ? existing.type : (payload.type || 'movie');
       let combinedItems = payload.items;
       if (finalType === 'mixed' && existing && Array.isArray(existing.items)) {
-        const currentIds = new Set((payload.items || []).map(it => it.imdbId || it.id));
-        const otherItems = existing.items.filter(it => !currentIds.has(it.imdbId || it.id));
-        combinedItems = (payload.items || []).concat(otherItems);
+        combinedItems = combineMixedListItems(payload.items, existing.items, applyEdit);
       }
       if (existing) {
         existing.items = combinedItems;

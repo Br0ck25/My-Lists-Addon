@@ -27,14 +27,14 @@
 // pasted file is live (docs/RELEASES.md). build.py fills in both; nobody
 // raises a number by hand. The date is the day the code last changed (see
 // build_date in build.py).
-const WORKER_BUILD_DATE = "2026-12-01";
+const WORKER_BUILD_DATE = "2026-12-02";
 
 // A fingerprint of the exact sources this file was built from. build.py fills
 // in the placeholder below with the first 10 characters of the SHA-256 of
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "8a2224d066";
+const WORKER_BUILD = "61cc6cf857";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -42951,11 +42951,10 @@ function createSortableList(container, options = {}) {
     if (activeItem) stopDragging();
 
     const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
-    // A mouse on a handle drags at once -- once it has actually moved, so a
-    // plain click on the handle is not a reorder. Touch waits out a short
-    // hold so a swipe past the handle still scrolls the page; lists without
-    // a handle keep their own hold delay on every pointer.
-    const immediate = !isTouch && !!handleSelector;
+    // A mouse drags once it has moved, so a plain click is not a reorder; touch
+    // waits out a short hold so a swipe still scrolls. Without a handle a mouse
+    // used to wait out the hold too, and moving sooner cancelled the drag.
+    const immediate = !isTouch;
     const delay = immediate ? 0 : (isTouch ? Math.max(holdDelay, 140) : holdDelay);
     // No text selection and no native drag starting under a mouse drag.
     if (!isTouch) e.preventDefault();
@@ -45721,7 +45720,9 @@ function collectionListWithIdentity(l) {
 
 // What the folder's poster strip is drawn from: the list as it is now, where this browser knows the list. Display
 // only -- the stored url, and with it the folder, is not touched.
-function collectionListPreviewUrl(l) {
+function collectionListPreviewUrl(stored) {
+  // The list as Nuvio is sent it: a list stored before lists were named gets its name here, so it is read live too.
+  const l = collectionListWithIdentity(stored);
   if (!l || typeof l.url !== 'string' || l.url.indexOf('customlist:v1:') !== 0) return (l && l.url) || '';
   let payload = null;
   try { payload = JSON.parse(l.url.slice('customlist:v1:'.length)); } catch (e) { return l.url; }
@@ -52969,6 +52970,17 @@ function pickerAddList(lists, entry) {
   if (lists.some(function (c) { return (entry.slug && c.slug === entry.slug) || (name && String(c.name || '').trim().toLowerCase() === name); })) return;
   lists.push(entry);
 }
+// The items to save for a mixed list (movies and shows together) after one title is added or taken out.
+//
+// This used to be "the edited items, plus every item the list held that the edit does not mention" -- meant to
+// keep the other kind of title. A title just taken out is exactly an item the list held that the edit no longer
+// mentions, so it was put straight back and Remove did not last. With the edit available as a function, it is
+// simply applied to the list as it stands, which keeps everything else and takes out only what was removed.
+function combineMixedListItems(edited, current, applyEdit) {
+  if (typeof applyEdit === 'function') return applyEdit(current);
+  const currentIds = new Set((edited || []).map(it => it.imdbId || it.id));
+  return (edited || []).concat((current || []).filter(it => !currentIds.has(it.imdbId || it.id)));
+}
 function guessNameFromUrl(u) {
   try {
     // Slug words a plain per-word title-case gets wrong -- known acronyms
@@ -57995,9 +58007,7 @@ async function syncCustomListPayload(payload, name, applyEdit) {
         const finalType = (creatorListMeta && creatorListMeta.type) ? creatorListMeta.type : (payload.type || 'movie');
         let combinedItems = payload.items;
         if (finalType === 'mixed' && creatorListMeta && Array.isArray(creatorListMeta.items)) {
-          const currentIds = new Set((payload.items || []).map(it => it.imdbId || it.id));
-          const otherItems = creatorListMeta.items.filter(it => !currentIds.has(it.imdbId || it.id));
-          combinedItems = (payload.items || []).concat(otherItems);
+          combinedItems = combineMixedListItems(payload.items, creatorListMeta.items, applyEdit);
         }
         // A whole-list replacement of an existing account list, sent with no
         // baseline: one of the three slug-bearing call sites that left the
@@ -58039,9 +58049,7 @@ async function syncCustomListPayload(payload, name, applyEdit) {
       const finalType = (existing && existing.type) ? existing.type : (payload.type || 'movie');
       let combinedItems = payload.items;
       if (finalType === 'mixed' && existing && Array.isArray(existing.items)) {
-        const currentIds = new Set((payload.items || []).map(it => it.imdbId || it.id));
-        const otherItems = existing.items.filter(it => !currentIds.has(it.imdbId || it.id));
-        combinedItems = (payload.items || []).concat(otherItems);
+        combinedItems = combineMixedListItems(payload.items, existing.items, applyEdit);
       }
       if (existing) {
         existing.items = combinedItems;
@@ -79623,6 +79631,7 @@ async function pushCreatorSync() {
   // creatorSyncGateOpen. This is the config blob: the catalog rows, which is
   // where "my list rows came back after opening the phone" came from.
   if (!creatorSyncGateOpen()) { deferSyncPush('config'); return; }
+  const pushedRows = collectEntries();
   try {
     const res = await creatorApiFetch(ORIGIN + '/api/creator/sync/save', {
       method: 'POST',
@@ -79630,7 +79639,7 @@ async function pushCreatorSync() {
       body: JSON.stringify({
         creatorName: activeCreator.creatorName,
         creatorKey: creatorKey,
-        config: collectEntries(),
+        config: pushedRows,
         // Not collectKeys() as it stands: see creatorSyncKeysForPush.
         keys: creatorSyncKeysForPush(),
         // Presets and tracking data (watchHistory/continueWatching/etc)
@@ -79669,6 +79678,7 @@ async function pushCreatorSync() {
     if (data && data.ok && typeof data.updatedAt === 'number') {
       window._serverSyncUpdatedAt = data.updatedAt;
       saveSyncBaselines({ config: data.updatedAt });
+      rememberSyncedRows(pushedRows);
     }
     window._lastCreatorSyncPushedAt = Date.now();
   } catch (e) {
@@ -80152,22 +80162,7 @@ async function loadCreatorSync(opts) {
 
     // Only rebuild lists table DOM if the list config actually changed or it's a full initial load
     if (!isBackgroundResume || configChanged) {
-      suppressSave = true;
-      const currentEntries = (typeof collectEntries === 'function') ? collectEntries() : [];
-      const newLocalEntries = currentEntries.filter(cur => {
-        if (!cur || !cur.url) return false;
-        const curUrl = String(cur.url).trim();
-        return !(synced.config || []).some(s => s && String(s.url).trim() === curUrl && s.type === cur.type);
-      });
-      document.getElementById('lists').innerHTML = '';
-      if (Array.isArray(synced.config)) {
-        restoreRows(synced.config);
-      }
-      if (newLocalEntries.length) {
-        restoreRows(newLocalEntries);
-      }
-      renumber();
-      suppressSave = false;
+      rebuildCatalogRowsFromSync(synced.config);
 
       // Re-trigger live preview if catalogs tab has already been visited
       if (window._catalogsInitializedOnce && typeof renderLivePreview === 'function') {
@@ -84538,6 +84533,97 @@ function renderRemovedAiringNextSettingsSection() {
 function onRestoreAiringNextShow(showIds, title) {
   restoreAiringNextShow(showIds);
   if (typeof showToast === 'function') showToast('"' + (title || 'The show') + '" is back on Airing Next.', 'success');
+}
+// Catalog rows: merging a sync pull with removals the server has not heard of.
+//
+// loadCreatorSync rebuilds the catalog rows from the server's copy. It kept
+// every row that exists only here (an add not yet saved) but nothing stood
+// for the opposite case: a row removed here whose removal had not reached the
+// server yet. The server still lists it, so the pull put it straight back --
+// the 409 recovery after two pushes overlapped, or the minute poll, landing
+// between a click on Remove and the debounced save.
+//
+// So the pull is a three-way merge. Base: the rows the server last held as far
+// as this browser knows (what it last loaded or last saved). Local: the rows on
+// screen. Remote: what the server sends now. A row in the base but not on
+// screen was removed here since, and is left out of the remote rows; rows only
+// the remote has (another device's adds) still come through.
+//
+// Counted, not a set: two rows can share a url and type, and removing one of
+// them must not take both.
+let syncedRowCounts = null;
+let syncedRowsAccount = '';
+
+function syncRowKey(row) {
+  return String((row && row.type) || '') + '|' + String((row && row.url) || '').trim();
+}
+
+function countSyncRows(rows) {
+  const counts = new Map();
+  (Array.isArray(rows) ? rows : []).forEach((row) => {
+    if (!row || !row.url) return;
+    const key = syncRowKey(row);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  });
+  return counts;
+}
+
+// Called with the rows the server is now known to hold: after a load that
+// adopted them, and after a save the server accepted.
+function rememberSyncedRows(rows) {
+  syncedRowCounts = Array.isArray(rows) ? countSyncRows(rows) : null;
+  syncedRowsAccount = (typeof activeCreator !== 'undefined' && activeCreator) ? activeCreator.creatorName : '';
+}
+
+// serverRows without the rows removed here since the base. "removed" is how
+// many were left out, so the caller knows the server needs a save to catch up.
+function mergeServerRowsWithLocalRemovals(serverRows, localRows) {
+  if (!Array.isArray(serverRows) || !syncedRowCounts) return { rows: serverRows, removed: 0 };
+  // Another account signed in on this browser since: its base is not ours.
+  if (!activeCreator || activeCreator.creatorName !== syncedRowsAccount) return { rows: serverRows, removed: 0 };
+  const local = countSyncRows(localRows);
+  const toDrop = new Map();
+  syncedRowCounts.forEach((had, key) => {
+    const gone = had - (local.get(key) || 0);
+    if (gone > 0) toDrop.set(key, gone);
+  });
+  if (!toDrop.size) return { rows: serverRows, removed: 0 };
+  let removed = 0;
+  const rows = serverRows.filter((row) => {
+    if (!row || !row.url) return true;
+    const key = syncRowKey(row);
+    const left = toDrop.get(key) || 0;
+    if (left <= 0) return true;
+    toDrop.set(key, left - 1);
+    removed++;
+    return false;
+  });
+  return { rows, removed };
+}
+
+// Replaces the catalog rows with the server's, minus rows removed here and not
+// yet saved, plus rows that exist only here. Moved out of loadCreatorSync.
+function rebuildCatalogRowsFromSync(serverRows) {
+  suppressSave = true;
+  const currentEntries = (typeof collectEntries === 'function') ? collectEntries() : [];
+  const merged = mergeServerRowsWithLocalRemovals(serverRows, currentEntries);
+  const newLocalEntries = currentEntries.filter(cur => {
+    if (!cur || !cur.url) return false;
+    const curUrl = String(cur.url).trim();
+    return !(serverRows || []).some(s => s && String(s.url).trim() === curUrl && s.type === cur.type);
+  });
+  document.getElementById('lists').innerHTML = '';
+  if (Array.isArray(serverRows)) {
+    restoreRows(merged.rows);
+    rememberSyncedRows(serverRows);
+  }
+  if (newLocalEntries.length) {
+    restoreRows(newLocalEntries);
+  }
+  renumber();
+  suppressSave = false;
+  // The server still has what was removed here: it needs a save to catch up.
+  if (merged.removed) scheduleCreatorSyncSave();
 }
 // Nuvio/Stremio Watch History: Episodes opens <app>-watch-episodes, the other pills <app>-watch-history.
 
