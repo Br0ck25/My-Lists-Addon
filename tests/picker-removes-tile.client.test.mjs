@@ -72,4 +72,30 @@ describe("picker: the open list page follows a removal", () => {
     c.call("toggleItemInCustomListUrl", "tt1", "tt1", "movie", 0, false);
     await settle();
   });
+
+  // Opened from a title's details page there is no poster to remember: the tile is found in the open list page.
+  it("finds the tile in the open list page when the picker came from the details page", async () => {
+    const c = setup();
+    const card = { style: {}, parentNode: { removeChild() {} } };
+    const x = { dataset: { removeType: "custom", removeSlug: "docs", removeId: "tt1" }, closest: () => card };
+    const other = { dataset: { removeType: "custom", removeSlug: "docs", removeId: "tt2" }, closest: () => ({ style: {} }) };
+    const doc = c.get("document");
+    const realGet = doc.getElementById;
+    doc.getElementById = (id) => (id === "detailGrid" ? { querySelectorAll: () => [other, x] } : realGet.call(doc, id));
+    c.call("notePickerSourceTile", null);
+    c.call("toggleItemInCustomListUrl", "tt1", "tt1", "movie", 0, false);
+    await settle();
+    assert.equal(card.style.opacity, "0");
+  });
+});
+
+describe("a list opened by slug prefers the account's copy over a catalog row's snapshot", () => {
+  it("returns the current items, not the row's older ones", () => {
+    const c = loadClient({ signedIn: "alice" });
+    c.set("lastCreatorListsData", [{ slug: "docs", name: "Docs", type: "movie", items: [movie("tt2")] }]);
+    const stale = { value: "customlist:v1:" + JSON.stringify({ creatorSlug: "docs", listSlug: "docs", name: "Docs", type: "movie", items: [movie("tt1"), movie("tt2")] }) };
+    c.get("document").querySelectorAll = (sel) => (sel === "#lists .entry" ? [{ querySelector: () => stale }] : []);
+    const found = JSON.parse(JSON.stringify(c.call("findCustomListBySlugOrName", "docs", "Docs")));
+    assert.deepEqual(found.items.map((i) => i.id), ["tt2"]);
+  });
 });

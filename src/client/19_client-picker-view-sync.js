@@ -11,12 +11,28 @@ function notePickerSourceTile(tile) {
   window._selectListModalSourceTile = tile || null;
 }
 
-function dropPickerRemovedTile(id, slug) {
+// The poster card showing this title in this list's own page, with the red x that names the list. The poster the
+// picker was opened from if it is one; otherwise looked up in the open list page, because a picker opened from the
+// title's details page has no poster of its own to remember.
+function pickerListCardFor(id, slug) {
+  const bare = (v) => String(v || '').replace(/^tmdb:/, '');
+  const cardSel = '.live-preview-poster-card, .list-card-mini-poster-tile';
   const tile = window._selectListModalSourceTile;
-  if (!tile || !slug || !tile.isConnected) return;
-  const card = (tile.closest && tile.closest('.live-preview-poster-card, .list-card-mini-poster-tile')) || tile;
-  const xBtn = card.querySelector && card.querySelector('.cw-remove-btn[data-remove-type="custom"]');
-  if (!xBtn || xBtn.dataset.removeSlug !== slug) return;
+  if (tile && tile.isConnected) {
+    const card = (tile.closest && tile.closest(cardSel)) || tile;
+    const x = card.querySelector && card.querySelector('.cw-remove-btn[data-remove-type="custom"]');
+    if (x && x.dataset.removeSlug === slug) return { card: card, x: x };
+  }
+  const grid = document.getElementById('detailGrid');
+  const buttons = grid ? Array.from(grid.querySelectorAll('.cw-remove-btn[data-remove-type="custom"]')) : [];
+  const x = buttons.find((b) => b.dataset.removeSlug === slug && bare(b.dataset.removeId) === bare(id));
+  return x ? { card: x.closest(cardSel), x: x } : null;
+}
+
+function dropPickerRemovedTile(id, slug) {
+  const found = slug ? pickerListCardFor(id, slug) : null;
+  if (!found || !found.card) return;
+  const card = found.card;
   card.style.opacity = '0';
   card.style.transform = 'scale(0.85)';
   card.style.transition = 'all 0.2s ease';
@@ -27,7 +43,7 @@ function dropPickerRemovedTile(id, slug) {
     if (typeof window._updateListDetailsItemCount === 'function') window._updateListDetailsItemCount(remaining);
   }, 200);
   const cache = window._listPreloadedCache || {};
-  const targetId = String(xBtn.dataset.removeId || id);
+  const targetId = String(found.x.dataset.removeId || id);
   Object.keys(cache).forEach((key) => {
     if (key.indexOf(slug) !== -1 && cache[key] && Array.isArray(cache[key].sample)) {
       cache[key].sample = cache[key].sample.filter((it) => it && String(it.id || it.imdbId) !== targetId);

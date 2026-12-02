@@ -3811,7 +3811,13 @@ function findCustomListBySlugOrName(slug, name) {
     if (found) return found;
   } catch (e) {}
 
-  // 2. Check DOM entries (#lists .entry)
+  // 2. Check lastCreatorListsData (the account's own copy: a catalog row's snapshot below can be older)
+  if (typeof lastCreatorListsData !== 'undefined' && Array.isArray(lastCreatorListsData)) {
+    const found = lastCreatorListsData.find(matches);
+    if (found) return found;
+  }
+
+  // 3. Check DOM entries (#lists .entry)
   try {
     const entries = document.querySelectorAll('#lists .entry');
     for (const entry of entries) {
@@ -3821,12 +3827,6 @@ function findCustomListBySlugOrName(slug, name) {
       if (payload && matches(payload)) return payload;
     }
   } catch (e) {}
-
-  // 3. Check lastCreatorListsData
-  if (typeof lastCreatorListsData !== 'undefined' && Array.isArray(lastCreatorListsData)) {
-    const found = lastCreatorListsData.find(matches);
-    if (found) return found;
-  }
 
   // 4. Check lastLocalCustomListsData
   if (typeof lastLocalCustomListsData !== 'undefined' && Array.isArray(lastLocalCustomListsData)) {
