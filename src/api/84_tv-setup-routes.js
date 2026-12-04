@@ -2,7 +2,8 @@
 //
 // POST /api/nuvio-tv/setup { targetId, action: "get" }                       -> { ok, addons, live, prefs, updatedAt }
 // POST /api/nuvio-tv/setup { targetId, action: "set", addons?: [{ url, on }], live?: { playlists: [{ name, url }], epgs: [url] }, prefs?: { sportsTeams: "...", hideScores: true, ... } } -> { ok, updatedAt }
-// prefs are the launcher's Sports and Live TV settings (only the names in TV_SETUP_PREFS, strings up to 20,000 characters, true/false, whole numbers).
+// prefs are the launcher's Sports and Live TV settings (only the names in TV_SETUP_PREFS, strings up to 20,000 characters, true/false, whole numbers) and its look and choices
+// (only the names in TV_SETUP_SETTINGS, the same kinds of value; a set that leaves one out keeps what is stored).
 // A set may carry either part or both; a part that is left out keeps what is stored (an older launcher sends only addons).
 // The lists hold debrid keys and IPTV keys inside the links, so they are stored encrypted at rest with the Worker's
 // TOKEN_ENCRYPTION_KEY (the same key and AES-GCM the install secrets use), bound to the account, and never written when no
@@ -12,15 +13,28 @@ const TV_SETUP_URL_MAX = 2000;
 const TV_SETUP_LIVE_MAX = 20;
 const TV_SETUP_PREFS = {
   string: ["sportsLeagues", "sportsTeams", "sportsWords", "sportsPicks", "sportsOrder", "sportsShown", "sportsHidden", "sportsNetworks", "sportsGroups", "sportsRegion", "liveFavs", "liveHiddenGroups"],
-  boolean: ["sportsChosen", "sportsAlerts", "sportsRemindTeams", "sportsSwitch", "hideScores"],
-  number: ["sportsRemindMin", "sportsDelay"],
+  boolean: ["sportsChosen", "sportsAlerts", "sportsRemindTeams", "sportsSwitch", "hideScores", "sportsHideWatched"],
+  number: ["sportsRemindMin", "sportsDelay", "sportsCardDelay"],
+};
+// The look and choices a viewer expects on every box (the launcher's SettingsSync): Home row order, colour, playback... Kept apart from the list above: a box that sends
+// only some of them does not remove the others, because a box that never set one has nothing to say about it.
+const TV_SETUP_SETTINGS = {
+  string: ["homeOrder", "homeHidden", "homeHiddenAddons", "pageOrder", "pageHidden", "pageShown", "subLang", "playerSubBg"],
+  boolean: ["autoPick", "fallbackOn", "skipIntro", "autoNext", "showAiring", "showCw", "hideUpcomingContinue", "collections", "extraDetails", "horizontalPosters", "appsRow", "playerAskResume"],
+  number: ["accent", "cardSize", "fallbackTries", "startupTimeout", "playerSubSize", "recPre", "recPost", "recSportsPre", "recSportsPost"],
 };
 const TV_SETUP_PREFS_STRING_MAX = 20000;
-function cleanTvSetupPrefs(p) {
+function cleanTvSetupPrefs(p, lists = TV_SETUP_PREFS) {
   const out = {};
-  for (const k of TV_SETUP_PREFS.string) if (typeof p[k] === "string" && p[k].length <= TV_SETUP_PREFS_STRING_MAX) out[k] = p[k];
-  for (const k of TV_SETUP_PREFS.boolean) if (typeof p[k] === "boolean") out[k] = p[k];
-  for (const k of TV_SETUP_PREFS.number) if (Number.isInteger(p[k])) out[k] = p[k];
+  for (const k of lists.string) if (typeof p[k] === "string" && p[k].length <= TV_SETUP_PREFS_STRING_MAX) out[k] = p[k];
+  for (const k of lists.boolean) if (typeof p[k] === "boolean") out[k] = p[k];
+  for (const k of lists.number) if (Number.isInteger(p[k])) out[k] = p[k];
+  return out;
+}
+// What is stored of the look and choices, so a set that does not carry one of them keeps it.
+function keptTvSetupSettings(stored) {
+  const out = {}, all = [...TV_SETUP_SETTINGS.string, ...TV_SETUP_SETTINGS.boolean, ...TV_SETUP_SETTINGS.number];
+  if (stored && typeof stored === "object") for (const k of all) if (k in stored) out[k] = stored[k];
   return out;
 }
 
@@ -70,7 +84,7 @@ async function handleNuvioTvSetup(request, env, ctx) {
     playlists: (lists[0] || []).filter((p) => p && okUrl(p.url)).map((p) => ({ name: String(p.name || "").slice(0, 80), url: p.url })),
     epgs: (lists[1] || []).filter(okUrl),
   } : (stored.live || noLive);
-  const prefs = hasPrefs ? cleanTvSetupPrefs(body.prefs) : (stored.prefs || {});
+  const prefs = hasPrefs ? { ...keptTvSetupSettings(stored.prefs), ...cleanTvSetupPrefs(body.prefs), ...cleanTvSetupPrefs(body.prefs, TV_SETUP_SETTINGS) } : (stored.prefs || {});
   const updatedAt = Date.now();
   await env.CONFIGS.put(key, JSON.stringify({ updatedAt, enc: await encryptToken(JSON.stringify({ addons, live, prefs }), env, tvSetupContext(username)) }));
   return json({ ok: true, updatedAt, addons: addons.length, playlists: live.playlists.length, epgs: live.epgs.length }, 200, noStore);
