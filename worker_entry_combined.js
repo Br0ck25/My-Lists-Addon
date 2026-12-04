@@ -27,14 +27,14 @@
 // pasted file is live (docs/RELEASES.md). build.py fills in both; nobody
 // raises a number by hand. The date is the day the code last changed (see
 // build_date in build.py).
-const WORKER_BUILD_DATE = "2026-12-02";
+const WORKER_BUILD_DATE = "2026-12-04";
 
 // A fingerprint of the exact sources this file was built from. build.py fills
 // in the placeholder below with the first 10 characters of the SHA-256 of
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "60e1e97e98";
+const WORKER_BUILD = "b9c98b2ed7";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -95015,7 +95015,7 @@ async function handleNuvioTvHistoryAdd(env, ctx, username, body) {
 }
 
 async function handleNuvioTvHistoryRoute(request, env, ctx, url, path) {
-  if (path === "/api/nuvio-tv/progress") return handleNuvioTvProgress(request, env, ctx); if (path === "/api/nuvio-tv/library") return handleNuvioTvLibrary(request, env, ctx); if (path === "/api/nuvio-tv/setup") return handleNuvioTvSetup(request, env, ctx); if (path !== "/api/nuvio-tv/history" && path !== "/api/nuvio-tv/history/remove" && path !== "/api/nuvio-tv/watched") return null;
+  if (path === "/api/nuvio-tv/progress") return handleNuvioTvProgress(request, env, ctx); if (path === "/api/nuvio-tv/library") return handleNuvioTvLibrary(request, env, ctx); if (path === "/api/nuvio-tv/setup") return handleNuvioTvSetup(request, env, ctx); if (path === "/api/nuvio-tv/shares") return handleNuvioTvShares(request, env, ctx); if (path === "/api/nuvio-tv/rec-jobs") return handleNuvioTvRecJobs(request, env, ctx); if (path !== "/api/nuvio-tv/history" && path !== "/api/nuvio-tv/history/remove" && path !== "/api/nuvio-tv/watched") return null;
   if (path === "/api/nuvio-tv/history" || path === "/api/nuvio-tv/history/remove") {
     // Exact route match recognized by route-access scanner
   }
@@ -131707,4 +131707,185 @@ async function creatorApiSyncSaveCollections(request, env, ctx, path) {
     return json({ ok: false, error: "Could not save to storage right now. Please try again in a moment." }, 500);
   }
   return json({ ok: true, folders: folders.length });
+}
+// My Lists TV and its phone app: network shares and "record this on the TV" jobs, kept on the account.
+//
+// POST /api/nuvio-tv/shares { targetId, action: "get" }                          -> { ok, shares, updatedAt, username }
+// POST /api/nuvio-tv/shares { targetId, action: "set", shares: [{ name, host, port, share, user, password, domain, startPath }] } -> { ok, updatedAt, count }
+// "set" replaces the account's list with the sender's (a box sends the joined list the first time it signs in). A share is told apart from
+// another by host, port and share name, so two boxes that set up the same NAS agree on it. The password is stored with the rest, encrypted
+// at rest with the Worker's TOKEN_ENCRYPTION_KEY (like the addon list in 84_tv-setup-routes.js), bound to the account, never written when
+// no key is configured, and only given back to a box that holds a pairing secret of the account.
+//
+// POST /api/nuvio-tv/rec-jobs { targetId, action, ... }: a box that cannot reach a share (a phone away from home) leaves the recording here and
+// a box that can (the TV) takes it. Jobs hold the stream link, which can carry an IPTV key, so they are encrypted at rest like the shares.
+//   add    { job: { id, title, sub, poster, source, ua, headers, shareKey, startMs, stopMs, progStartMs, progStopMs, deviceId, deviceName } } -> { ok, id }
+//   list   {}                                          -> { ok, jobs }   (no links or headers: for showing the state on the box that sent it)
+//   claim  { deviceId, deviceName, shareKeys: [...] }  -> { ok, jobs, cancel }  (waiting jobs for those shares that this box did not send; jobs it
+//                                                         already holds come again so a lost answer does not lose one; cancel = ids to stop)
+//   report { id, deviceId, state, error?, bytes? }     -> { ok }   (only the box that took it; state SCHEDULED (taken and set up), RECORDING, DONE, FAILED or CANCELLED)
+//   cancel { id }                                      -> { ok, state }
+const TV_SHARES_MAX = 20;
+const TV_JOBS_MAX = 60;
+const TV_JOB_KEEP_MS = 3 * 24 * 3600 * 1000;
+const TV_JOB_STATES_REPORTED = ["SCHEDULED", "RECORDING", "DONE", "FAILED", "CANCELLED"];
+const TV_JOB_STATES_FINAL = ["DONE", "FAILED", "CANCELLED"];
+
+function tvSharesContext(username) { return `tvshares:${username}`; }
+function tvJobsContext(username) { return `tvjobs:${username}`; }
+function tvShareKey(host, port, share) { return `${String(host).toLowerCase()}:${port}/${String(share).toLowerCase()}`; }
+
+function cleanTvShare(s) {
+  if (!s || typeof s !== "object") return null;
+  const text = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  const host = text(s.host, 253), share = text(s.share, 120);
+  const port = Number.isInteger(s.port) && s.port > 0 && s.port < 65536 ? s.port : 445;
+  if (!host || !/^[A-Za-z0-9._:\-\[\]]+$/.test(host) || !share || /[\\/]/.test(share)) return null;
+  return {
+    key: tvShareKey(host, port, share), name: text(s.name, 160) || `${share} on ${host}`, host, port, share,
+    user: text(s.user, 120), password: typeof s.password === "string" ? s.password.slice(0, 200) : "", domain: text(s.domain, 120), startPath: text(s.startPath, 300),
+  };
+}
+
+function cleanTvJobHeaders(h) {
+  const out = {};
+  if (!h || typeof h !== "object" || Array.isArray(h)) return out;
+  for (const k of Object.keys(h).slice(0, 12)) if (typeof h[k] === "string" && k.length <= 80) out[k] = h[k].slice(0, 1000);
+  return out;
+}
+
+function cleanTvJob(j, now) {
+  if (!j || typeof j !== "object") return null;
+  const text = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  const id = text(j.id, 80), source = text(j.source, 2000);
+  const startMs = Number(j.startMs), stopMs = Number(j.stopMs);
+  if (!id || !/^https?:\/\//i.test(source) || !Number.isFinite(startMs) || !Number.isFinite(stopMs) || stopMs <= startMs || stopMs <= now) return null;
+  const shareKey = text(j.shareKey, 400);
+  if (!shareKey || !text(j.deviceId, 80)) return null;
+  return {
+    id, title: text(j.title, 200) || "Recording", sub: text(j.sub, 200), poster: /^https?:\/\//i.test(text(j.poster, 500)) ? text(j.poster, 500) : "",
+    source, ua: text(j.ua, 300), headers: cleanTvJobHeaders(j.headers), shareKey, startMs, stopMs,
+    progStartMs: Number.isFinite(Number(j.progStartMs)) ? Number(j.progStartMs) : startMs, progStopMs: Number.isFinite(Number(j.progStopMs)) ? Number(j.progStopMs) : stopMs,
+    createdAt: now, from: text(j.deviceId, 80), fromName: text(j.deviceName, 80), state: "PENDING", by: "", byName: "", error: "", bytes: 0, cancelRequested: false, updatedAt: now,
+  };
+}
+
+async function readTvAccountRecord(env, key, context, fallback) {
+  const raw = await env.CONFIGS.get(key);
+  if (!raw) return { data: fallback, updatedAt: 0 };
+  const rec = JSON.parse(raw);
+  return { data: JSON.parse(await decryptToken(rec.enc, env, context)), updatedAt: Number(rec.updatedAt) || 0 };
+}
+
+async function writeTvAccountRecord(env, key, context, data) {
+  const updatedAt = Date.now();
+  await env.CONFIGS.put(key, JSON.stringify({ updatedAt, enc: await encryptToken(JSON.stringify(data), env, context) }));
+  return updatedAt;
+}
+
+// The device behind a request, or the answer to send instead (not paired, rate limited, no key to store with).
+async function tvAccountGate(request, env, ctx, bucket, limit) {
+  const noStore = { ...corsHeaders(), "Cache-Control": "no-store" };
+  if (request.method === "OPTIONS") return { res: new Response(null, { status: 204, headers: corsHeaders() }) };
+  if (request.method !== "POST") return { res: json({ ok: false, error: "Method not allowed." }, 405, corsHeaders()) };
+  let body;
+  try { body = await readJsonObject(request); } catch { return { res: json({ ok: false, error: "Invalid JSON body." }, 400, noStore) }; }
+  const device = await resolveNuvioTvDeviceToken(env, String((body && body.targetId) || "").trim());
+  if (!device) return { res: json({ ok: false, error: "Target not found or not paired. Pair the TV again." }, 404, noStore) };
+  if (await consumeRateLimit(env, ctx, bucket, device.username, limit, 60)) return { res: json({ ok: false, error: "Too many requests." }, 429, noStore) };
+  if (!env || !env.CONFIGS || !hasTokenEncryptionKey(env)) return { res: json({ ok: false, error: "This server cannot store shares and recordings safely." }, 503, noStore) };
+  return { body, username: device.username, noStore };
+}
+
+async function handleNuvioTvShares(request, env, ctx) {
+  const g = await tvAccountGate(request, env, ctx, "tvshares", 60);
+  if (g.res) return g.res;
+  const { body, username, noStore } = g;
+  const key = `tvshares:${username}`;
+  if (body.action === "get") {
+    try {
+      const r = await readTvAccountRecord(env, key, tvSharesContext(username), { shares: [] });
+      return json({ ok: true, shares: r.data.shares || [], updatedAt: r.updatedAt, username }, 200, noStore);
+    } catch (e) {
+      console.error("tv shares: could not read", e);
+      return json({ ok: false, error: "The stored shares could not be read." }, 500, noStore);
+    }
+  }
+  if (body.action !== "set" || !Array.isArray(body.shares) || body.shares.length > TV_SHARES_MAX) return json({ ok: false, error: `Send action get, or set with up to ${TV_SHARES_MAX} shares.` }, 400, noStore);
+  const shares = [];
+  for (const s of body.shares) { const c = cleanTvShare(s); if (c && !shares.some((x) => x.key === c.key)) shares.push(c); }
+  const updatedAt = await writeTvAccountRecord(env, key, tvSharesContext(username), { shares });
+  return json({ ok: true, updatedAt, count: shares.length }, 200, noStore);
+}
+
+// Jobs still worth keeping: finished ones for three days, waiting ones until they are over.
+function pruneTvJobs(jobs, now) {
+  return jobs.filter((j) => (TV_JOB_STATES_FINAL.includes(j.state) ? now - j.updatedAt < TV_JOB_KEEP_MS : now - j.stopMs < TV_JOB_KEEP_MS)).slice(-TV_JOBS_MAX);
+}
+
+const tvJobPublic = (j) => ({ id: j.id, title: j.title, sub: j.sub, poster: j.poster, shareKey: j.shareKey, startMs: j.startMs, stopMs: j.stopMs, state: j.state, byName: j.byName, error: j.error, bytes: j.bytes, from: j.from, createdAt: j.createdAt, cancelRequested: j.cancelRequested });
+
+async function handleNuvioTvRecJobs(request, env, ctx) {
+  const g = await tvAccountGate(request, env, ctx, "tvjobs", 240);
+  if (g.res) return g.res;
+  const { body, username, noStore } = g;
+  const key = `tvjobs:${username}`, context = tvJobsContext(username), now = Date.now();
+  let jobs;
+  try { jobs = pruneTvJobs(((await readTvAccountRecord(env, key, context, { jobs: [] })).data.jobs) || [], now); } catch (e) {
+    console.error("tv jobs: could not read", e);
+    return json({ ok: false, error: "The stored recordings could not be read." }, 500, noStore);
+  }
+  const save = () => writeTvAccountRecord(env, key, context, { jobs });
+  const find = (id) => jobs.find((j) => j.id === String(id || ""));
+  const act = body.action;
+
+  if (act === "list") return json({ ok: true, jobs: jobs.map(tvJobPublic) }, 200, noStore);
+
+  if (act === "add") {
+    const job = cleanTvJob(body.job, now);
+    if (!job) return json({ ok: false, error: "That recording is missing its link, share or times, or it is already over." }, 400, noStore);
+    if (find(job.id)) return json({ ok: true, id: job.id }, 200, noStore);
+    if (jobs.filter((j) => !TV_JOB_STATES_FINAL.includes(j.state)).length >= TV_JOBS_MAX) return json({ ok: false, error: "Too many recordings are waiting." }, 429, noStore);
+    jobs.push(job);
+    await save();
+    return json({ ok: true, id: job.id }, 200, noStore);
+  }
+
+  if (act === "claim") {
+    const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim().slice(0, 80) : "";
+    const keys = Array.isArray(body.shareKeys) ? body.shareKeys.filter((k) => typeof k === "string").slice(0, TV_SHARES_MAX) : [];
+    if (!deviceId) return json({ ok: false, error: "Send this box's deviceId." }, 400, noStore);
+    const name = typeof body.deviceName === "string" ? body.deviceName.trim().slice(0, 80) : "";
+    const mine = [], cancel = [];
+    let changed = false;
+    for (const j of jobs) {
+      if (TV_JOB_STATES_FINAL.includes(j.state)) continue;
+      if (j.by === deviceId) { if (j.cancelRequested) cancel.push(j.id); else if (j.state === "CLAIMED") mine.push(j); continue; }
+      if (j.state === "PENDING" && !j.by && j.from !== deviceId && j.stopMs > now && keys.includes(j.shareKey)) {
+        j.state = "CLAIMED"; j.by = deviceId; j.byName = name; j.updatedAt = now; mine.push(j); changed = true;
+      }
+    }
+    if (changed) await save();
+    return json({ ok: true, jobs: mine, cancel }, 200, noStore);
+  }
+
+  const job = find(body.id);
+  if (!job) return json({ ok: false, error: "No such recording." }, 404, noStore);
+
+  if (act === "report") {
+    if (!TV_JOB_STATES_REPORTED.includes(body.state) || job.by !== String(body.deviceId || "")) return json({ ok: false, error: "That recording is not on this box, or the state is not one it can report." }, 400, noStore);
+    if (TV_JOB_STATES_FINAL.includes(job.state)) return json({ ok: true }, 200, noStore);
+    job.state = body.state; job.error = typeof body.error === "string" ? body.error.slice(0, 300) : ""; job.bytes = Number.isFinite(Number(body.bytes)) ? Math.max(0, Number(body.bytes)) : job.bytes; job.updatedAt = now;
+    await save();
+    return json({ ok: true }, 200, noStore);
+  }
+
+  if (act === "cancel") {
+    if (TV_JOB_STATES_FINAL.includes(job.state)) return json({ ok: true, state: job.state }, 200, noStore);
+    if (!job.by) { job.state = "CANCELLED"; } else { job.cancelRequested = true; }   // one already taken is stopped by the box that has it
+    job.updatedAt = now;
+    await save();
+    return json({ ok: true, state: job.state }, 200, noStore);
+  }
+  return json({ ok: false, error: "Send action add, list, claim, report or cancel." }, 400, noStore);
 }
