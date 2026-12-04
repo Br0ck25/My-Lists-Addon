@@ -2894,3 +2894,6 @@ Owner decisions of 2026-11-10 on the open items of `docs/audit-2026-11-10/`. Rea
 
 ## 2026-12-02 — A title removed from a custom list stays out after a hard refresh (build `859ebff534`, prepared)
 - Opening a custom list puts a snapshot of its items in the page address and history entry, and a hard refresh reopens the list from that snapshot before the account's lists have loaded. Taking a title out (from the picker or the tile's red x) now takes it out of the snapshot too (`forgetItemInListPageUrl`, `src/client/19_client-picker-view-sync.js`). Tests in `tests/picker-removes-tile.client.test.mjs`.
+
+## 2026-12-04 — My Lists TV and phone: network shares and "record on the TV" kept on the account (build `b9c98b2ed7`, prepared)
+- New routes `POST /api/nuvio-tv/shares` (the account's network shares, password included) and `POST /api/nuvio-tv/rec-jobs` (a recording a phone away from home leaves for the TV that can reach the share: add, list, claim, report, cancel), in `src/api/87_tv-recording-routes.js`. Both open only with a pairing secret of the account and store encrypted at rest with `TOKEN_ENCRYPTION_KEY` (a job holds the stream link, which can carry an IPTV key); neither stores anything when no key is configured. Tests in `tests/nuvio-tv-shares-and-rec-jobs.test.mjs`.
