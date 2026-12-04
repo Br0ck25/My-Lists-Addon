@@ -23,7 +23,12 @@ const TV_JOB_STATES_FINAL = ["DONE", "FAILED", "CANCELLED"];
 
 function tvSharesContext(username) { return `tvshares:${username}`; }
 function tvJobsContext(username) { return `tvjobs:${username}`; }
-function tvShareKey(host, port, share) { return `${String(host).toLowerCase()}:${port}/${String(share).toLowerCase()}`; }
+// Two shares on one NAS that open at different folders (/server/media/Movies and /server/media/TV Shows) are two shares, so the folder is part of the key.
+// A share that opens at its top has the same key as before.
+function tvShareKey(host, port, share, startPath = "") {
+  const path = String(startPath || "").replace(/\\/g, "/").split("/").filter(Boolean).join("/").toLowerCase();
+  return `${String(host).toLowerCase()}:${port}/${String(share).toLowerCase()}${path ? "/" + path : ""}`;
+}
 
 function cleanTvShare(s) {
   if (!s || typeof s !== "object") return null;
@@ -32,7 +37,7 @@ function cleanTvShare(s) {
   const port = Number.isInteger(s.port) && s.port > 0 && s.port < 65536 ? s.port : 445;
   if (!host || !/^[A-Za-z0-9._:\-\[\]]+$/.test(host) || !share || /[\\/]/.test(share)) return null;
   return {
-    key: tvShareKey(host, port, share), name: text(s.name, 160) || `${share} on ${host}`, host, port, share,
+    key: tvShareKey(host, port, share, text(s.startPath, 300)), name: text(s.name, 160) || `${share} on ${host}`, host, port, share,
     user: text(s.user, 120), password: typeof s.password === "string" ? s.password.slice(0, 200) : "", domain: text(s.domain, 120), startPath: text(s.startPath, 300),
   };
 }

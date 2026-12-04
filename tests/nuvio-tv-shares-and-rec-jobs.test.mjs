@@ -21,7 +21,7 @@ async function pairTv(env, name) {
 }
 
 const NAS = { name: "Movies on nas", host: "nas.local", port: 445, share: "Recordings", user: "me", password: "p@ss word", domain: "", startPath: "tv" };
-const KEY = "nas.local:445/recordings";
+const KEY = "nas.local:445/recordings/tv";   // the folder the share opens at is part of its key
 const hour = 3600 * 1000;
 const job = (over = {}) => ({
   id: "r1", title: "Clemson at Kentucky", sub: "ESPN2", poster: "https://img.example.test/p.png", source: "https://iptv.example.test/live/user/SECRETKEY/60.ts", ua: "UA", headers: { Referer: "https://x.example.test" },
@@ -134,5 +134,26 @@ describe("My Lists TV: a recording left for the TV", () => {
   it("is only for a paired box", async () => {
     const env = mk();
     assert.equal((await jobs(env, { targetId: "nope", action: "list" })).status, 404);
+  });
+});
+
+describe("My Lists TV: shares that differ only by folder", () => {
+  it("keeps two shares on the same NAS and share name that open at different folders", async () => {
+    const env = mk();
+    const tv = await pairTv(env, "tvfolders1");
+    const base = { host: "192.168.68.30", share: "server", user: "u", password: "p" };
+    const list = [{ ...base, name: "Movies", startPath: "media/Movies" }, { ...base, name: "TV Shows", startPath: "media/TV Shows" }, { ...base, name: "Top" }];
+    assert.equal((await shares(env, { targetId: tv, action: "set", shares: list })).status, 200);
+    const got = (await shares(env, { targetId: tv, action: "get" })).body.shares;
+    assert.deepEqual(got.map((s) => s.name).sort(), ["Movies", "TV Shows", "Top"]);
+    assert.deepEqual(got.map((s) => s.key).sort(), ["192.168.68.30:445/server", "192.168.68.30:445/server/media/movies", "192.168.68.30:445/server/media/tv shows"]);
+  });
+
+  it("still treats the same folder written two ways as one share", async () => {
+    const env = mk();
+    const tv = await pairTv(env, "tvfolders2");
+    const base = { host: "NAS", share: "Server" };
+    await shares(env, { targetId: tv, action: "set", shares: [{ ...base, startPath: "/Media/Movies/" }, { ...base, startPath: "media\\movies" }] });
+    assert.equal((await shares(env, { targetId: tv, action: "get" })).body.shares.length, 1);
   });
 });
