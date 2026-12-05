@@ -92,6 +92,20 @@ describe("My Lists TV: a recording left for the TV", () => {
     assert.equal((await jobs(env, { targetId: phone, action: "list" })).body.jobs[0].state, "RECORDING");
   });
 
+  it("lists the TVs that can reach a share, and a job for one TV is taken only by that TV", async () => {
+    const env = mk();
+    const phone = await pairTv(env, "jobacct5"), tv1 = await pairTv(env, "jobacct5"), tv2 = await pairTv(env, "jobacct5");
+    assert.deepEqual((await jobs(env, { targetId: phone, action: "recorders" })).body.recorders, []);
+    await jobs(env, { targetId: tv1, action: "claim", deviceId: "tv-1", deviceName: "Living Room", shareKeys: [KEY] });
+    await jobs(env, { targetId: tv2, action: "claim", deviceId: "tv-2", deviceName: "Bedroom", shareKeys: [KEY, "other:445/x"] });
+    const list = (await jobs(env, { targetId: phone, action: "recorders" })).body.recorders;
+    assert.deepEqual(list.map((r) => [r.id, r.name]).sort(), [["tv-1", "Living Room"], ["tv-2", "Bedroom"]]);
+    assert.deepEqual(list.find((r) => r.id === "tv-2").keys, [KEY, "other:445/x"]);
+    await jobs(env, { targetId: phone, action: "add", job: job({ forDevice: "tv-2" }) });
+    assert.deepEqual((await jobs(env, { targetId: tv1, action: "claim", deviceId: "tv-1", shareKeys: [KEY] })).body.jobs, []);
+    assert.equal((await jobs(env, { targetId: tv2, action: "claim", deviceId: "tv-2", shareKeys: [KEY] })).body.jobs.length, 1);
+  });
+
   it("is taken by only one box, and only that box can report on it", async () => {
     const env = mk();
     const phone = await pairTv(env, "jobacct2"), tv1 = await pairTv(env, "jobacct2"), tv2 = await pairTv(env, "jobacct2");

@@ -27,14 +27,14 @@
 // pasted file is live (docs/RELEASES.md). build.py fills in both; nobody
 // raises a number by hand. The date is the day the code last changed (see
 // build_date in build.py).
-const WORKER_BUILD_DATE = "2026-12-04";
+const WORKER_BUILD_DATE = "2026-12-05";
 
 // A fingerprint of the exact sources this file was built from. build.py fills
 // in the placeholder below with the first 10 characters of the SHA-256 of
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "6a3f31d453";
+const WORKER_BUILD = "bad4515ae7";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -131733,7 +131733,9 @@ async function creatorApiSyncSaveCollections(request, env, ctx, path) {
 //
 // POST /api/nuvio-tv/rec-jobs { targetId, action, ... }: a box that cannot reach a share (a phone away from home) leaves the recording here and
 // a box that can (the TV) takes it. Jobs hold the stream link, which can carry an IPTV key, so they are encrypted at rest like the shares.
-//   add    { job: { id, title, sub, poster, source, ua, headers, shareKey, startMs, stopMs, progStartMs, progStopMs, deviceId, deviceName } } -> { ok, id }
+//   add    { job: { id, title, sub, poster, source, ua, headers, shareKey, startMs, stopMs, progStartMs, progStopMs, deviceId, deviceName, forDevice? } } -> { ok, id }
+//                                                      forDevice: the one TV (its deviceId) that may take it; empty = any TV that can reach the share
+//   recorders {}                                       -> { ok, recorders: [{ id, name, keys, seenAt }] }  (TVs that claimed in the last 30 days and the shares each reaches)
 //   list   {}                                          -> { ok, jobs }   (no links or headers: for showing the state on the box that sent it)
 //   claim  { deviceId, deviceName, shareKeys: [...] }  -> { ok, jobs, cancel }  (waiting jobs for those shares that this box did not send; jobs it
 //                                                         already holds come again so a lost answer does not lose one; cancel = ids to stop)
@@ -131785,7 +131787,7 @@ function cleanTvJob(j, now) {
     id, title: text(j.title, 200) || "Recording", sub: text(j.sub, 200), poster: /^https?:\/\//i.test(text(j.poster, 500)) ? text(j.poster, 500) : "",
     source, ua: text(j.ua, 300), headers: cleanTvJobHeaders(j.headers), shareKey, startMs, stopMs,
     progStartMs: Number.isFinite(Number(j.progStartMs)) ? Number(j.progStartMs) : startMs, progStopMs: Number.isFinite(Number(j.progStopMs)) ? Number(j.progStopMs) : stopMs,
-    createdAt: now, from: text(j.deviceId, 80), fromName: text(j.deviceName, 80), state: "PENDING", by: "", byName: "", error: "", bytes: 0, cancelRequested: false, updatedAt: now,
+    createdAt: now, from: text(j.deviceId, 80), fromName: text(j.deviceName, 80), forDevice: text(j.forDevice, 80), state: "PENDING", by: "", byName: "", error: "", bytes: 0, cancelRequested: false, updatedAt: now,
   };
 }
 
@@ -131842,6 +131844,18 @@ function pruneTvJobs(jobs, now) {
   return jobs.filter((j) => (TV_JOB_STATES_FINAL.includes(j.state) ? now - j.updatedAt < TV_JOB_KEEP_MS : now - j.stopMs < TV_JOB_KEEP_MS)).slice(-TV_JOBS_MAX);
 }
 
+const TV_RECORDER_KEEP_MS = 30 * 24 * 3600 * 1000;
+const TV_RECORDER_REFRESH_MS = 30 * 60 * 1000;
+// The TVs seen in the last 30 days (a TV that was replaced drops off), at most a handful.
+function pruneTvRecorders(r, now) {
+  const out = {};
+  if (!r || typeof r !== "object") return out;
+  for (const [id, v] of Object.entries(r).slice(0, 20)) {
+    if (v && typeof v === "object" && now - Number(v.seenAt) < TV_RECORDER_KEEP_MS) out[id] = { name: String(v.name || "").slice(0, 80), keys: Array.isArray(v.keys) ? v.keys.filter((k) => typeof k === "string").slice(0, 40) : [], seenAt: Number(v.seenAt) };
+  }
+  return out;
+}
+
 const tvJobPublic = (j) => ({ id: j.id, title: j.title, sub: j.sub, poster: j.poster, shareKey: j.shareKey, startMs: j.startMs, stopMs: j.stopMs, state: j.state, byName: j.byName, error: j.error, bytes: j.bytes, from: j.from, createdAt: j.createdAt, cancelRequested: j.cancelRequested });
 
 async function handleNuvioTvRecJobs(request, env, ctx) {
@@ -131849,16 +131863,19 @@ async function handleNuvioTvRecJobs(request, env, ctx) {
   if (g.res) return g.res;
   const { body, username, noStore } = g;
   const key = `tvjobs:${username}`, context = tvJobsContext(username), now = Date.now();
-  let jobs;
-  try { jobs = pruneTvJobs(((await readTvAccountRecord(env, key, context, { jobs: [] })).data.jobs) || [], now); } catch (e) {
+  let jobs, recorders;
+  try { const rec = (await readTvAccountRecord(env, key, context, { jobs: [] })).data; jobs = pruneTvJobs(rec.jobs || [], now); recorders = pruneTvRecorders(rec.recorders, now); } catch (e) {
     console.error("tv jobs: could not read", e);
     return json({ ok: false, error: "The stored recordings could not be read." }, 500, noStore);
   }
-  const save = () => writeTvAccountRecord(env, key, context, { jobs });
+  const save = () => writeTvAccountRecord(env, key, context, { jobs, recorders });
   const find = (id) => jobs.find((j) => j.id === String(id || ""));
   const act = body.action;
 
   if (act === "list") return json({ ok: true, jobs: jobs.map(tvJobPublic) }, 200, noStore);
+
+  // The TVs that have asked for recordings lately and the shares each can reach, so a phone can ask which one should record.
+  if (act === "recorders") return json({ ok: true, recorders: Object.entries(recorders).map(([id, r]) => ({ id, name: r.name, keys: r.keys, seenAt: r.seenAt })) }, 200, noStore);
 
   if (act === "add") {
     const job = cleanTvJob(body.job, now);
@@ -131877,10 +131894,12 @@ async function handleNuvioTvRecJobs(request, env, ctx) {
     const name = typeof body.deviceName === "string" ? body.deviceName.trim().slice(0, 80) : "";
     const mine = [], cancel = [];
     let changed = false;
+    const seen = recorders[deviceId];
+    if (!seen || seen.name !== name || seen.keys.join("|") !== keys.join("|") || now - seen.seenAt > TV_RECORDER_REFRESH_MS) { recorders[deviceId] = { name, keys, seenAt: now }; changed = true; }
     for (const j of jobs) {
       if (TV_JOB_STATES_FINAL.includes(j.state)) continue;
       if (j.by === deviceId) { if (j.cancelRequested) cancel.push(j.id); else if (j.state === "CLAIMED") mine.push(j); continue; }
-      if (j.state === "PENDING" && !j.by && j.from !== deviceId && j.stopMs > now && keys.includes(j.shareKey)) {
+      if (j.state === "PENDING" && !j.by && j.from !== deviceId && j.stopMs > now && keys.includes(j.shareKey) && (!j.forDevice || j.forDevice === deviceId)) {
         j.state = "CLAIMED"; j.by = deviceId; j.byName = name; j.updatedAt = now; mine.push(j); changed = true;
       }
     }
@@ -131906,5 +131925,5 @@ async function handleNuvioTvRecJobs(request, env, ctx) {
     await save();
     return json({ ok: true, state: job.state }, 200, noStore);
   }
-  return json({ ok: false, error: "Send action add, list, claim, report or cancel." }, 400, noStore);
+  return json({ ok: false, error: "Send action add, list, recorders, claim, report or cancel." }, 400, noStore);
 }
