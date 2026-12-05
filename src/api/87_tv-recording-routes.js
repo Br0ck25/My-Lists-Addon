@@ -11,6 +11,9 @@
 // a box that can (the TV) takes it. Jobs hold the stream link, which can carry an IPTV key, so they are encrypted at rest like the shares.
 //   add    { job: { id, title, sub, poster, source, ua, headers, shareKey, startMs, stopMs, progStartMs, progStopMs, deviceId, deviceName, forDevice? } } -> { ok, id }
 //                                                      forDevice: the one TV (its deviceId) that may take it; empty = any TV that can reach the share
+//   status-put { deviceId, deviceName, items: [{ id, title, sub, poster, state, startMs, stopMs, where, error }] } -> { ok }   (what this box has scheduled, is recording or just
+//                                                      finished, so the viewer's other boxes can show it; replaces this box's list, an empty one removes it)
+//   status-get {}                                      -> { ok, devices: [{ id, name, seenAt, items }] }  (every box of the account that has said, this one too)
 //   recorders {}                                       -> { ok, recorders: [{ id, name, keys, seenAt }] }  (TVs that claimed in the last 30 days and the shares each reaches)
 //   list   {}                                          -> { ok, jobs }   (no links or headers: for showing the state on the box that sent it)
 //   claim  { deviceId, deviceName, shareKeys: [...] }  -> { ok, jobs, cancel }  (waiting jobs for those shares that this box did not send; jobs it
@@ -134,10 +137,44 @@ function pruneTvRecorders(r, now) {
 
 const tvJobPublic = (j) => ({ id: j.id, title: j.title, sub: j.sub, poster: j.poster, shareKey: j.shareKey, startMs: j.startMs, stopMs: j.stopMs, state: j.state, byName: j.byName, error: j.error, bytes: j.bytes, from: j.from, createdAt: j.createdAt, cancelRequested: j.cancelRequested });
 
+const TV_STATUS_STATES = ["SCHEDULED", "RECORDING", "DONE", "FAILED"];
+const TV_STATUS_KEEP_MS = 30 * 24 * 3600 * 1000;
+
+function cleanTvStatusItem(i) {
+  if (!i || typeof i !== "object") return null;
+  const text = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  const id = text(i.id, 80), state = text(i.state, 20);
+  if (!id || !TV_STATUS_STATES.includes(state)) return null;
+  const startMs = Number(i.startMs), stopMs = Number(i.stopMs);
+  return { id, title: text(i.title, 200) || "Recording", sub: text(i.sub, 200), poster: /^https?:\/\//i.test(text(i.poster, 500)) ? text(i.poster, 500) : "", state,
+    startMs: Number.isFinite(startMs) ? startMs : 0, stopMs: Number.isFinite(stopMs) ? stopMs : 0, where: text(i.where, 80), error: text(i.error, 200) };
+}
+
+// What each box of the account has scheduled or is recording, so a phone can say what the TV is doing. No links or keys are kept: only titles and times.
+async function handleTvRecStatus(g, act, now) {
+  const { body, username, noStore } = g;
+  const key = `tvrecstatus:${username}`, context = `tvrecstatus:${username}`;
+  let devices;
+  try { devices = (await readTvAccountRecord(g.env, key, context, { devices: {} })).data.devices || {}; } catch (e) {
+    console.error("tv status: could not read", e);
+    return json({ ok: false, error: "The stored recording status could not be read." }, 500, noStore);
+  }
+  for (const id of Object.keys(devices)) if (!(now - Number(devices[id].seenAt) < TV_STATUS_KEEP_MS)) delete devices[id];
+  if (act === "status-get") return json({ ok: true, devices: Object.entries(devices).map(([id, d]) => ({ id, name: d.name, seenAt: d.seenAt, items: d.items })) }, 200, noStore);
+  const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim().slice(0, 80) : "";
+  if (!deviceId) return json({ ok: false, error: "Send this box's deviceId." }, 400, noStore);
+  const items = (Array.isArray(body.items) ? body.items : []).slice(0, 40).map(cleanTvStatusItem).filter(Boolean);
+  if (items.length) devices[deviceId] = { name: typeof body.deviceName === "string" ? body.deviceName.trim().slice(0, 80) : "", seenAt: now, items };
+  else delete devices[deviceId];
+  await writeTvAccountRecord(g.env, key, context, { devices });
+  return json({ ok: true }, 200, noStore);
+}
+
 async function handleNuvioTvRecJobs(request, env, ctx) {
   const g = await tvAccountGate(request, env, ctx, "tvjobs", 240);
   if (g.res) return g.res;
   const { body, username, noStore } = g;
+  if (body.action === "status-put" || body.action === "status-get") return handleTvRecStatus({ ...g, env }, body.action, Date.now());
   const key = `tvjobs:${username}`, context = tvJobsContext(username), now = Date.now();
   let jobs, recorders;
   try { const rec = (await readTvAccountRecord(env, key, context, { jobs: [] })).data; jobs = pruneTvJobs(rec.jobs || [], now); recorders = pruneTvRecorders(rec.recorders, now); } catch (e) {
@@ -201,5 +238,5 @@ async function handleNuvioTvRecJobs(request, env, ctx) {
     await save();
     return json({ ok: true, state: job.state }, 200, noStore);
   }
-  return json({ ok: false, error: "Send action add, list, recorders, claim, report or cancel." }, 400, noStore);
+  return json({ ok: false, error: "Send action add, list, recorders, status-put, status-get, claim, report or cancel." }, 400, noStore);
 }

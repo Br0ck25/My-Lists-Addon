@@ -106,6 +106,22 @@ describe("My Lists TV: a recording left for the TV", () => {
     assert.equal((await jobs(env, { targetId: tv2, action: "claim", deviceId: "tv-2", shareKeys: [KEY] })).body.jobs.length, 1);
   });
 
+  it("shows what one box has scheduled or is recording to the other boxes of the account", async () => {
+    const env = mk();
+    const phone = await pairTv(env, "jobacct6"), tv = await pairTv(env, "jobacct6"), other = await pairTv(env, "jobacct7");
+    const item = (over = {}) => ({ id: "r1", title: "Clemson at Kentucky", sub: "ESPN2", poster: "https://img.example.test/p.png", state: "SCHEDULED", startMs: Date.now() + hour, stopMs: Date.now() + 3 * hour, where: "Movies on nas", ...over });
+    assert.deepEqual((await jobs(env, { targetId: phone, action: "status-get" })).body.devices, []);
+    assert.equal((await jobs(env, { targetId: tv, action: "status-put", deviceId: "tv-1", deviceName: "Living Room", items: [item(), item({ id: "bad", state: "NOPE" }), { nope: 1 }] })).status, 200);
+    const got = (await jobs(env, { targetId: phone, action: "status-get" })).body.devices;
+    assert.equal(got.length, 1); assert.equal(got[0].name, "Living Room"); assert.equal(got[0].items.length, 1); assert.equal(got[0].items[0].state, "SCHEDULED");
+    await jobs(env, { targetId: tv, action: "status-put", deviceId: "tv-1", deviceName: "Living Room", items: [item({ state: "RECORDING" })] });
+    assert.equal((await jobs(env, { targetId: phone, action: "status-get" })).body.devices[0].items[0].state, "RECORDING");
+    assert.deepEqual((await jobs(env, { targetId: other, action: "status-get" })).body.devices, []);   // another account sees nothing
+    await jobs(env, { targetId: tv, action: "status-put", deviceId: "tv-1", deviceName: "Living Room", items: [] });
+    assert.deepEqual((await jobs(env, { targetId: phone, action: "status-get" })).body.devices, []);
+    assert.equal((await jobs(env, { targetId: tv, action: "status-put", deviceName: "x", items: [] })).status, 400);
+  });
+
   it("is taken by only one box, and only that box can report on it", async () => {
     const env = mk();
     const phone = await pairTv(env, "jobacct2"), tv1 = await pairTv(env, "jobacct2"), tv2 = await pairTv(env, "jobacct2");
