@@ -122,6 +122,19 @@ describe("My Lists TV: a recording left for the TV", () => {
     assert.equal((await jobs(env, { targetId: tv, action: "status-put", deviceName: "x", items: [] })).status, 400);
   });
 
+  it("tells a waiting TV at once that something was left for it, and answers a TV that is up to date after a wait", async () => {
+    const env = mk();
+    const phone = await pairTv(env, "waitacct1"), tv = await pairTv(env, "waitacct1");
+    const first = (await jobs(env, { targetId: tv, action: "wait" })).body;   // no marker yet: answers at once with where things stand
+    assert.equal(first.ok, true); assert.equal(first.changed, false);
+    await jobs(env, { targetId: phone, action: "add", job: job() });
+    const t0 = Date.now();
+    const next = (await jobs(env, { targetId: tv, action: "wait", since: first.ping })).body;
+    assert.equal(next.changed, true); assert.notEqual(next.ping, first.ping); assert.ok(Date.now() - t0 < 2000);
+    await jobs(env, { targetId: phone, action: "cancel", id: "r1" });
+    assert.equal((await jobs(env, { targetId: tv, action: "wait", since: next.ping })).body.changed, true);   // a cancel is news too
+  });
+
   it("is taken by only one box, and only that box can report on it", async () => {
     const env = mk();
     const phone = await pairTv(env, "jobacct2"), tv1 = await pairTv(env, "jobacct2"), tv2 = await pairTv(env, "jobacct2");

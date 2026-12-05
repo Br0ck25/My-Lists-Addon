@@ -34,7 +34,7 @@ const WORKER_BUILD_DATE = "2026-12-05";
 // header.js plus the numbered files, so two pasted Workers carry the same
 // value only if they are the same code. /admin shows it beside the build date:
 // after pasting, compare it with what `python build.py` printed.
-const WORKER_BUILD = "e8fd187702";
+const WORKER_BUILD = "3f4ff43677";
 
 // --- Trakt Continue Watching: how many shows get a "next episode" check -------
 //
@@ -131894,11 +131894,32 @@ async function handleTvRecStatus(g, act, now) {
   return json({ ok: true }, 200, noStore);
 }
 
+// A TV holds one of these open: it is answered at once when something was left for the account's TVs since the TV last looked, else after about 45 seconds. Only a
+// small marker is read, never the recordings, so a waiting TV costs almost nothing. The TV then asks for its jobs the usual way (claim).
+const TV_WAIT_MS = 45000;
+const TV_WAIT_STEP_MS = 3000;
+const tvPingKey = (username) => `tvping:${username}`;
+async function pingTvs(env, username, now) { try { await env.CONFIGS.put(tvPingKey(username), String(now), { expirationTtl: 7 * 24 * 3600 }); } catch (e) { console.error("tv ping failed", e); } }
+async function handleTvRecWait(g) {
+  const { body, username, noStore, env } = g;
+  const since = typeof body.since === "string" ? body.since.slice(0, 20) : "";
+  const read = async () => (await env.CONFIGS.get(tvPingKey(username))) || "0";
+  let at = await read();
+  if (!since) return json({ ok: true, ping: at, changed: false }, 200, noStore);
+  const end = Date.now() + TV_WAIT_MS;
+  while (at === since && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, TV_WAIT_STEP_MS));
+    at = await read();
+  }
+  return json({ ok: true, ping: at, changed: at !== since }, 200, noStore);
+}
+
 async function handleNuvioTvRecJobs(request, env, ctx) {
   const g = await tvAccountGate(request, env, ctx, "tvjobs", 240);
   if (g.res) return g.res;
   const { body, username, noStore } = g;
   if (body.action === "status-put" || body.action === "status-get") return handleTvRecStatus({ ...g, env }, body.action, Date.now());
+  if (body.action === "wait") return handleTvRecWait({ ...g, env });
   const key = `tvjobs:${username}`, context = tvJobsContext(username), now = Date.now();
   let jobs, recorders;
   try { const rec = (await readTvAccountRecord(env, key, context, { jobs: [] })).data; jobs = pruneTvJobs(rec.jobs || [], now); recorders = pruneTvRecorders(rec.recorders, now); } catch (e) {
@@ -131921,6 +131942,7 @@ async function handleNuvioTvRecJobs(request, env, ctx) {
     if (jobs.filter((j) => !TV_JOB_STATES_FINAL.includes(j.state)).length >= TV_JOBS_MAX) return json({ ok: false, error: "Too many recordings are waiting." }, 429, noStore);
     jobs.push(job);
     await save();
+    await pingTvs(env, username, now);
     return json({ ok: true, id: job.id }, 200, noStore);
   }
 
@@ -131960,7 +131982,8 @@ async function handleNuvioTvRecJobs(request, env, ctx) {
     if (!job.by) { job.state = "CANCELLED"; } else { job.cancelRequested = true; }   // one already taken is stopped by the box that has it
     job.updatedAt = now;
     await save();
+    await pingTvs(env, username, now);
     return json({ ok: true, state: job.state }, 200, noStore);
   }
-  return json({ ok: false, error: "Send action add, list, recorders, status-put, status-get, claim, report or cancel." }, 400, noStore);
+  return json({ ok: false, error: "Send action add, list, recorders, status-put, status-get, wait, claim, report or cancel." }, 400, noStore);
 }
