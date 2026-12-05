@@ -135,6 +135,16 @@ describe("My Lists TV: a recording left for the TV", () => {
     assert.equal((await jobs(env, { targetId: tv, action: "wait", since: next.ping })).body.changed, true);   // a cancel is news too
   });
 
+  it("tells a TV to stop a recording it made on its own, once, and only that TV", async () => {
+    const env = mk();
+    const phone = await pairTv(env, "stopacct1"), tv = await pairTv(env, "stopacct1");
+    assert.equal((await jobs(env, { targetId: phone, action: "stop-local", deviceId: "tv-1" })).status, 400);
+    assert.equal((await jobs(env, { targetId: phone, action: "stop-local", deviceId: "tv-1", recId: "rec-9" })).status, 200);
+    assert.deepEqual((await jobs(env, { targetId: tv, action: "claim", deviceId: "tv-2", shareKeys: [] })).body.stopLocal, []);
+    assert.deepEqual((await jobs(env, { targetId: tv, action: "claim", deviceId: "tv-1", shareKeys: [] })).body.stopLocal, ["rec-9"]);
+    assert.deepEqual((await jobs(env, { targetId: tv, action: "claim", deviceId: "tv-1", shareKeys: [] })).body.stopLocal, []);   // told once
+  });
+
   it("is taken by only one box, and only that box can report on it", async () => {
     const env = mk();
     const phone = await pairTv(env, "jobacct2"), tv1 = await pairTv(env, "jobacct2"), tv2 = await pairTv(env, "jobacct2");

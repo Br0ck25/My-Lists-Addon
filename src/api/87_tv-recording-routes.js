@@ -135,6 +135,12 @@ function pruneTvRecorders(r, now) {
   return out;
 }
 
+const TV_STOP_KEEP_MS = 24 * 3600 * 1000;
+// Stops asked for a recording a TV made on its own (not one left through the account), kept until that TV next asks, for a day at most.
+function pruneTvStops(list, now) {
+  return (Array.isArray(list) ? list : []).filter((x) => x && typeof x.deviceId === "string" && typeof x.recId === "string" && now - Number(x.at) < TV_STOP_KEEP_MS).slice(-40);
+}
+
 const tvJobPublic = (j) => ({ id: j.id, title: j.title, sub: j.sub, poster: j.poster, shareKey: j.shareKey, startMs: j.startMs, stopMs: j.stopMs, state: j.state, byName: j.byName, error: j.error, bytes: j.bytes, from: j.from, createdAt: j.createdAt, cancelRequested: j.cancelRequested });
 
 const TV_STATUS_STATES = ["SCHEDULED", "RECORDING", "DONE", "FAILED"];
@@ -197,12 +203,12 @@ async function handleNuvioTvRecJobs(request, env, ctx) {
   if (body.action === "status-put" || body.action === "status-get") return handleTvRecStatus({ ...g, env }, body.action, Date.now());
   if (body.action === "wait") return handleTvRecWait({ ...g, env });
   const key = `tvjobs:${username}`, context = tvJobsContext(username), now = Date.now();
-  let jobs, recorders;
-  try { const rec = (await readTvAccountRecord(env, key, context, { jobs: [] })).data; jobs = pruneTvJobs(rec.jobs || [], now); recorders = pruneTvRecorders(rec.recorders, now); } catch (e) {
+  let jobs, recorders, stops;
+  try { const rec = (await readTvAccountRecord(env, key, context, { jobs: [] })).data; jobs = pruneTvJobs(rec.jobs || [], now); recorders = pruneTvRecorders(rec.recorders, now); stops = pruneTvStops(rec.stops, now); } catch (e) {
     console.error("tv jobs: could not read", e);
     return json({ ok: false, error: "The stored recordings could not be read." }, 500, noStore);
   }
-  const save = () => writeTvAccountRecord(env, key, context, { jobs, recorders });
+  const save = () => writeTvAccountRecord(env, key, context, { jobs, recorders, stops });
   const find = (id) => jobs.find((j) => j.id === String(id || ""));
   const act = body.action;
 
@@ -210,6 +216,17 @@ async function handleNuvioTvRecJobs(request, env, ctx) {
 
   // The TVs that have asked for recordings lately and the shares each can reach, so a phone can ask which one should record.
   if (act === "recorders") return json({ ok: true, recorders: Object.entries(recorders).map(([id, r]) => ({ id, name: r.name, keys: r.keys, seenAt: r.seenAt })) }, 200, noStore);
+
+  // The phone asks one TV to stop (or drop) a recording it set up itself; the TV is told the next time it asks, which a waiting TV does at once.
+  if (act === "stop-local") {
+    const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim().slice(0, 80) : "";
+    const recId = typeof body.recId === "string" ? body.recId.trim().slice(0, 80) : "";
+    if (!deviceId || !recId) return json({ ok: false, error: "Send the TV's deviceId and the recording's recId." }, 400, noStore);
+    if (!stops.some((x) => x.deviceId === deviceId && x.recId === recId)) stops.push({ deviceId, recId, at: now });
+    await save();
+    await pingTvs(env, username, now);
+    return json({ ok: true }, 200, noStore);
+  }
 
   if (act === "add") {
     const job = cleanTvJob(body.job, now);
@@ -238,8 +255,10 @@ async function handleNuvioTvRecJobs(request, env, ctx) {
         j.state = "CLAIMED"; j.by = deviceId; j.byName = name; j.updatedAt = now; mine.push(j); changed = true;
       }
     }
+    const stopLocal = stops.filter((x) => x.deviceId === deviceId).map((x) => x.recId);
+    if (stopLocal.length) { stops = stops.filter((x) => x.deviceId !== deviceId); changed = true; }
     if (changed) await save();
-    return json({ ok: true, jobs: mine, cancel }, 200, noStore);
+    return json({ ok: true, jobs: mine, cancel, stopLocal }, 200, noStore);
   }
 
   const job = find(body.id);
@@ -261,5 +280,5 @@ async function handleNuvioTvRecJobs(request, env, ctx) {
     await pingTvs(env, username, now);
     return json({ ok: true, state: job.state }, 200, noStore);
   }
-  return json({ ok: false, error: "Send action add, list, recorders, status-put, status-get, wait, claim, report or cancel." }, 400, noStore);
+  return json({ ok: false, error: "Send action add, list, recorders, status-put, status-get, wait, stop-local, claim, report or cancel." }, 400, noStore);
 }
